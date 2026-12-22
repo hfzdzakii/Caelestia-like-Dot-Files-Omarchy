@@ -65,7 +65,6 @@ Item {
   property var activeOwner: null
   property var activePanel: null
   property var activeCard: null
-  property var activeDriver: null
   property var activeDismissArea: null
   property var cardHoverHandler: null
   property bool cardHovered: false
@@ -74,13 +73,74 @@ Item {
   // re-hover, and same/cross-section switches animate seamlessly without blinks.
   readonly property var panelDrivers: new Map()
 
-  // Silky Caelestia motion curves (expressive decelerate in, smooth glide out)
-  readonly property var enterCurve: [0.18, 0.90, 0.24, 1.0, 1.0, 1.0]
-  readonly property var exitCurve: [0.40, 0.0, 0.20, 1.0, 1.0, 1.0]
-  readonly property var morphCurve: [0.22, 0.90, 0.28, 1.0, 1.0, 1.0]
-  readonly property int enterDurationMs: 360
-  readonly property int exitDurationMs: 280
-  readonly property int morphDurationMs: 320
+  // Motion tokens from caelestia-dots/shell (expressive spatial / effects).
+  readonly property var spatialCurve: [0.38, 1.21, 0.22, 1.0, 1.0, 1.0]
+  readonly property var emphasizedCurve: [0.05, 0.0, 0.1333, 0.06, 0.1667, 0.4, 0.2083, 0.82, 0.25, 1.0, 1.0, 1.0]
+  readonly property var fadeInCurve: [0.34, 0.88, 0.34, 1.0, 1.0, 1.0]
+  readonly property var fadeOutCurve: [0.34, 0.8, 0.34, 1.0, 1.0, 1.0]
+  readonly property int spatialMs: 500
+  readonly property int closeMs: 400
+  readonly property int fadeInMs: 300
+  readonly property int fadeOutMs: 200
+
+  // One bezel shape shared by every panel. It glides between icons while the
+  // panels' contents fade, so the outline is never torn down and redrawn.
+  property real blobX: 0
+  property real blobY: 0
+  property real blobW: 0
+  property real blobH: 0
+  property real blobP: 0          // 0 = inside the bar, 1 = fully out
+  property bool blobGlide: false
+
+  readonly property bool blobShown: !!activePanel && activePanel.open
+  readonly property rect blobTarget: {
+    if (!activePanel) return Qt.rect(0, 0, 0, 0)
+    var h = activePanel.drawnHeight
+    var y = activePanel.cardOrigin.y
+    // A card ending just short of the bottom bezel leaves a notch where its
+    // bevel overlaps the screen corner: sit it flush instead.
+    if (barPos === "left" || barPos === "right") {
+      var floor = activePanel.screenH - frameBezel
+      if (floor - (y + h) < 36) y = floor - h
+    }
+    return Qt.rect(activePanel.cardOrigin.x, y, activePanel.contentWidth, h)
+  }
+
+  onBlobTargetChanged: {
+    if (!activePanel) return
+    blobX = blobTarget.x
+    blobY = blobTarget.y
+    blobW = blobTarget.width
+    blobH = blobTarget.height
+  }
+
+  Behavior on blobX { enabled: chrome.blobGlide; NumberAnimation { duration: Style.duration(chrome.spatialMs); easing.type: Easing.Bezier; easing.bezierCurve: chrome.spatialCurve } }
+  Behavior on blobY { enabled: chrome.blobGlide; NumberAnimation { duration: Style.duration(chrome.spatialMs); easing.type: Easing.Bezier; easing.bezierCurve: chrome.spatialCurve } }
+  Behavior on blobW { enabled: chrome.blobGlide; NumberAnimation { duration: Style.duration(chrome.spatialMs); easing.type: Easing.Bezier; easing.bezierCurve: chrome.spatialCurve } }
+  Behavior on blobH { enabled: chrome.blobGlide; NumberAnimation { duration: Style.duration(chrome.spatialMs); easing.type: Easing.Bezier; easing.bezierCurve: chrome.spatialCurve } }
+
+  NumberAnimation {
+    id: blobSlide
+    target: chrome
+    property: "blobP"
+    easing.type: Easing.Bezier
+    onFinished: {
+      if (!chrome.blobShown && (!chrome.bar || !chrome.bar.activePopout)) {
+        chrome.blobGlide = false
+        chrome.activePanel = null
+        chrome.activeCard = null
+      }
+    }
+  }
+
+  onBlobShownChanged: {
+    blobSlide.stop()
+    blobSlide.from = blobP
+    blobSlide.to = blobShown ? 1 : 0
+    blobSlide.duration = Style.duration(blobShown ? spatialMs : closeMs)
+    blobSlide.easing.bezierCurve = blobShown ? spatialCurve : emphasizedCurve
+    blobSlide.start()
+  }
 
   // Hover-to-open state
   property bool openedByHover: false
@@ -201,27 +261,8 @@ Item {
     return null
   }
 
-  function tunePanelMorph(panel) {
-    if (!panel || !panel.data) return
-    for (var i = 0; i < panel.data.length; i++) {
-      var item = panel.data[i]
-      if (!item) continue
-      try {
-        if ("property" in item && item.property === "morph" && "duration" in item) {
-          item.duration = Qt.binding(function() { return Style.duration(chrome.morphDurationMs) })
-          if (item.easing) {
-            item.easing.type = Easing.Bezier
-            item.easing.bezierCurve = chrome.morphCurve
-          }
-        } else if ("interval" in item && "repeat" in item && item.interval === 250) {
-          item.interval = chrome.morphDurationMs + 40
-        }
-      } catch (e) {}
-    }
-  }
-
   Component {
-    id: panelSlideDriverComponent
+    id: panelDriverComponent
 
     QtObject {
       id: drv
@@ -229,259 +270,99 @@ Item {
       property var card: null
       property var holder: null
 
-      property real progress: 0.0
-      property bool quickHide: false
-      property bool closing: false
-      property bool bound: false
+      readonly property bool current: chrome.activePanel === drv.kp
+      property real fade: 0
+      property bool backed: false   // whether this card paints the background
+      readonly property real p: chrome.blobP
 
-      readonly property real pGeo: quickHide ? 1.0 : progress
-      readonly property real cardOpacity: quickHide
-        ? progress
-        : (progress <= 0.001 ? 0.0 : Math.min(1.0, progress * 4.0))
+      onCurrentChanged: apply()
 
-      property NumberAnimation slideAnim: NumberAnimation {
-        id: drvAnim
+      function apply() {
+        fadeAnim.stop()
+        fadeAnim.from = fade
+        fadeAnim.to = current ? 1 : 0
+        fadeAnim.duration = Style.duration(current ? chrome.fadeInMs : chrome.fadeOutMs)
+        fadeAnim.easing.bezierCurve = current ? chrome.fadeInCurve : chrome.fadeOutCurve
+        fadeAnim.start()
+        if (current) {
+          backingOff.stop()
+          backed = true
+        } else {
+          backingOff.restart()
+        }
+      }
+
+      property NumberAnimation fadeAnim: NumberAnimation {
         target: drv
-        property: "progress"
-        duration: Style.duration(chrome.enterDurationMs)
+        property: "fade"
         easing.type: Easing.Bezier
-        easing.bezierCurve: chrome.enterCurve
-        onFinished: {
-          if (drv.kp && !drv.kp.open && drv.progress > 0.001) {
-            drv.progress = 0.0
+      }
+
+      // The next panel's window takes a frame or two to map; stay opaque
+      // until then so no hole shows through.
+      property Timer backingOff: Timer {
+        interval: 60
+        onTriggered: drv.backed = false
+      }
+
+      function install() {
+        if (!kp || !card) return
+        holder = chrome.findContentHolder(kp, card)
+        bezelComponent.createObject(card.parent, { drv: drv })
+
+        card.color = Qt.binding(function() { return drv.backed ? chrome.bezelFill : "transparent" })
+        card.radius = 18
+        card.shown = 1
+        card.opacity = Qt.binding(function() {
+          return (drv.backed || drv.fade > 0.001) ? Math.min(1, drv.p * 4) : 0
+        })
+        card.x = Qt.binding(function() {
+          return chrome.barPos === "right" ? chrome.blobX + chrome.blobW * (1 - drv.p) : chrome.blobX
+        })
+        card.y = Qt.binding(function() {
+          return chrome.barPos === "bottom" ? chrome.blobY + chrome.blobH * (1 - drv.p) : chrome.blobY
+        })
+        card.width = Qt.binding(function() {
+          return (chrome.barPos === "left" || chrome.barPos === "right")
+            ? Math.max(0, chrome.blobW * drv.p) : chrome.blobW
+        })
+        card.height = Qt.binding(function() {
+          return (chrome.barPos === "top" || chrome.barPos === "bottom")
+            ? Math.max(0, chrome.blobH * drv.p) : chrome.blobH
+        })
+        card.clip = Qt.binding(function() {
+          return !!drv.kp && (card.width < drv.kp.contentWidth - 0.5 || card.height < drv.kp.contentHeight - 0.5)
+        })
+
+        // Never let a closing/closed or hover-opened KeyboardPanel swallow
+        // clicks across the rest of the screen.
+        if (kp.mask) {
+          function cardOnly() {
+            return drv.kp.yielding || (chrome.openedByHover && chrome.activePanel === drv.kp)
           }
-          if (drv.progress <= 0.001) {
-            closeGuard.stop()
-            drv.quickHide = false
-            drv.closing = false
-            if (chrome.activeDriver === drv && (!chrome.bar || !chrome.bar.activePopout)) {
-              chrome.activePanel = null
-              chrome.activeCard = null
-              chrome.activeDriver = null
-            }
-          }
+          kp.mask.item = Qt.binding(function() {
+            return drv.kp && drv.kp.open && cardOnly() ? drv.card : null
+          })
+          kp.mask.width = Qt.binding(function() {
+            return drv.kp && drv.kp.open && !cardOnly() ? drv.kp.screenW : 0
+          })
+          kp.mask.height = Qt.binding(function() {
+            return drv.kp && drv.kp.open && !cardOnly() ? drv.kp.screenH : 0
+          })
         }
-      }
-
-      // Hard safety watchdog: a closed KeyboardPanel must never remain visible
-      // or hold progress > 0 if an animation is interrupted or races a switch.
-      property Timer closeGuard: Timer {
-        id: closeGuard
-        interval: Math.max(120, Style.duration(chrome.exitDurationMs) + 140)
-        repeat: false
-        onTriggered: {
-          if (!drv.kp || !drv.kp.open) {
-            drvAnim.stop()
-            drv.progress = 0.0
-            drv.quickHide = false
-            drv.closing = false
-            if (chrome.activeDriver === drv && (!chrome.bar || !chrome.bar.activePopout)) {
-              chrome.activePanel = null
-              chrome.activeCard = null
-              chrome.activeDriver = null
-            }
-          }
-        }
-      }
-
-      property Connections kpConn: Connections {
-        target: drv.kp
-        function onOpenChanged() {
-          if (!drv.kp) return
-          if (drv.kp.open) {
-            closeGuard.stop()
-            drv.closing = false
-            drv.quickHide = false
-            if (drv.kp.morph < 0.999) {
-              drv.snapOpen()
-            } else {
-              drv.slideIn()
-            }
-          } else {
-            // Stop any in-flight open animation immediately so it can never drive
-            // progress toward 1.0 after open has already flipped to false.
-            if (drvAnim.running && drvAnim.to > 0.5) {
-              drvAnim.stop()
-            }
-            if (drv.progress > 0.001 || drvAnim.running) {
-              closeGuard.restart()
-            }
-            // Normal close (hover-out, outside click, Esc, toggle) slides out immediately.
-            // Switch closes wait one beat for onActivePopoutChanged to decide morph vs slide.
-            if (!drv.kp.popoutSwitchClosing) {
-              drv.slideOut()
-            } else {
-              Qt.callLater(function() {
-                if (drv.kp && !drv.kp.open && !drv.closing && (drv.progress > 0.001 || drvAnim.running)) {
-                  drv.slideOut()
-                }
-              })
-            }
-          }
-        }
-      }
-
-      function ensureHolder() {
-        if (!holder && card) holder = chrome.findContentHolder(kp, card)
-        return holder
-      }
-
-      function installBindings() {
-        if (bound || !kp || !card) return
-        bound = true
-        ensureHolder()
-        chrome.tunePanelMorph(kp)
-
-        try {
-          card.color = Qt.binding(function() { return chrome.bezelFill })
-          card.radius = 18
-          // Keep KeyboardPanel's internal Scale locked at 1.0 so only our smooth drawer slide runs.
-          card.shown = 1
-          card.opacity = Qt.binding(function() { return drv.cardOpacity })
-          card.clip = Qt.binding(function() {
-            return drv.pGeo < 0.999 || (drv.kp && (drv.kp.morph < 1 || drv.kp.drawnHeight < drv.kp.contentHeight - 0.5))
-          })
-          card.x = Qt.binding(function() {
-            if (!drv.kp) return 0
-            var baseX = drv.kp.morphed(drv.kp.morphFrom.x, drv.kp.cardOrigin.x)
-            if (chrome.barPos === "right") {
-              var baseW = drv.kp.morphed(drv.kp.morphFrom.width, drv.kp.contentWidth)
-              return baseX + baseW * (1.0 - drv.pGeo)
-            }
-            return baseX
-          })
-          card.y = Qt.binding(function() {
-            if (!drv.kp) return 0
-            var baseY = drv.kp.morphed(drv.kp.morphFrom.y, drv.kp.cardOrigin.y)
-            if (chrome.barPos === "bottom") {
-              var baseH = drv.kp.morphed(drv.kp.morphFrom.height, drv.kp.drawnHeight)
-              return baseY + baseH * (1.0 - drv.pGeo)
-            }
-            return baseY
-          })
-          card.width = Qt.binding(function() {
-            if (!drv.kp) return 0
-            var baseW = drv.kp.morphed(drv.kp.morphFrom.width, drv.kp.contentWidth)
-            return (chrome.barPos === "left" || chrome.barPos === "right")
-              ? Math.max(0, baseW * drv.pGeo)
-              : baseW
-          })
-          card.height = Qt.binding(function() {
-            if (!drv.kp) return 0
-            var baseH = drv.kp.morphed(drv.kp.morphFrom.height, drv.kp.drawnHeight)
-            return (chrome.barPos === "top" || chrome.barPos === "bottom")
-              ? Math.max(0, baseH * drv.pGeo)
-              : baseH
-          })
-          // Never let a closing/closed or hover-opened KeyboardPanel swallow
-          // clicks across the rest of the screen.
-          if (kp.mask) {
-            kp.mask.item = Qt.binding(function() {
-              if (!drv.kp || !drv.kp.open) return null
-              if (drv.kp.yielding) return drv.card
-              if (chrome.openedByHover && chrome.activePanel === drv.kp) return drv.card
-              return null
-            })
-            kp.mask.width = Qt.binding(function() {
-              if (!drv.kp || !drv.kp.open) return 0
-              if (drv.kp.yielding) return 0
-              if (chrome.openedByHover && chrome.activePanel === drv.kp) return 0
-              return drv.kp.screenW
-            })
-            kp.mask.height = Qt.binding(function() {
-              if (!drv.kp || !drv.kp.open) return 0
-              if (drv.kp.yielding) return 0
-              if (chrome.openedByHover && chrome.activePanel === drv.kp) return 0
-              return drv.kp.screenH
-            })
-          }
-        } catch (e) {}
 
         if (holder) {
-          try {
-            holder.anchors.leftMargin = Qt.binding(function() {
-              if (!drv.kp || !drv.card) return 0
-              var inset = drv.card.contentLeftInset
-              if (chrome.barPos === "left") {
-                var baseW = drv.kp.morphed(drv.kp.morphFrom.width, drv.kp.contentWidth)
-                return inset - baseW * (1.0 - drv.pGeo)
-              }
-              return inset
-            })
-            holder.anchors.topMargin = Qt.binding(function() {
-              if (!drv.kp || !drv.card) return 0
-              var inset = drv.card.contentTopInset
-              if (chrome.barPos === "top") {
-                var baseH = drv.kp.morphed(drv.kp.morphFrom.height, drv.kp.drawnHeight)
-                return inset - baseH * (1.0 - drv.pGeo)
-              }
-              return inset
-            })
-          } catch (e) {}
+          holder.opacity = Qt.binding(function() { return drv.fade })
+          holder.anchors.leftMargin = Qt.binding(function() {
+            var inset = drv.card.contentLeftInset
+            return chrome.barPos === "left" ? inset - chrome.blobW * (1 - drv.p) : inset
+          })
+          holder.anchors.topMargin = Qt.binding(function() {
+            var inset = drv.card.contentTopInset
+            return chrome.barPos === "top" ? inset - chrome.blobH * (1 - drv.p) : inset
+          })
         }
-      }
-
-      function animateTo(targetVal, ms, curve) {
-        drvAnim.stop()
-        var dur = Style.duration(ms)
-        if (dur <= 0 || Math.abs(drv.progress - targetVal) < 0.0005) {
-          drv.progress = targetVal
-          if (targetVal <= 0.001) {
-            closeGuard.stop()
-            drv.quickHide = false
-            drv.closing = false
-            if (chrome.activeDriver === drv && (!chrome.bar || !chrome.bar.activePopout)) {
-              chrome.activePanel = null
-              chrome.activeCard = null
-              chrome.activeDriver = null
-            }
-          }
-          return
-        }
-        drvAnim.from = drv.progress
-        drvAnim.to = targetVal
-        drvAnim.duration = dur
-        drvAnim.easing.type = Easing.Bezier
-        drvAnim.easing.bezierCurve = curve
-        drvAnim.start()
-      }
-
-      function snapOpen() {
-        if (!drv.kp || !drv.kp.open) {
-          slideOut()
-          return
-        }
-        closeGuard.stop()
-        drvAnim.stop()
-        quickHide = false
-        closing = false
-        progress = 1.0
-      }
-
-      function slideIn() {
-        if (!drv.kp || !drv.kp.open) {
-          slideOut()
-          return
-        }
-        closeGuard.stop()
-        quickHide = false
-        closing = false
-        animateTo(1.0, chrome.enterDurationMs, chrome.enterCurve)
-      }
-
-      function slideOut() {
-        if (closing && !quickHide && drvAnim.running && drvAnim.to <= 0.001) return
-        quickHide = false
-        closing = true
-        if (drv.progress > 0.001) closeGuard.restart()
-        animateTo(0.0, chrome.exitDurationMs, chrome.exitCurve)
-      }
-
-      function hideForMorph() {
-        quickHide = true
-        closing = true
-        if (drv.progress > 0.001) closeGuard.restart()
-        animateTo(0.0, 90, [0.25, 0.1, 0.25, 1.0, 1.0, 1.0])
+        apply()
       }
     }
   }
@@ -489,17 +370,10 @@ Item {
   function driverForPanel(kp, card) {
     if (!kp || !card) return null
     var existing = panelDrivers.get(kp)
-    if (existing) {
-      if (!existing.holder) existing.ensureHolder()
-      return existing
-    }
-    var drv = panelSlideDriverComponent.createObject(chrome, {
-      kp: kp,
-      card: card,
-      holder: findContentHolder(kp, card)
-    })
+    if (existing) return existing
+    var drv = panelDriverComponent.createObject(chrome, { kp: kp, card: card })
     if (!drv) return null
-    drv.installBindings()
+    drv.install()
     panelDrivers.set(kp, drv)
     return drv
   }
@@ -580,20 +454,7 @@ Item {
     cardHovered = false
   }
 
-  function sweepClosedDrivers(exceptPanel, preferQuickHide) {
-    panelDrivers.forEach(function(drv, panel) {
-      if (!drv || !panel || panel === exceptPanel) return
-      if (!panel.open && (drv.progress > 0.001 || drv.slideAnim.running)) {
-        if (preferQuickHide) drv.hideForMorph()
-        else drv.slideOut()
-      }
-    })
-  }
-
   function styleAndAttach(owner) {
-    var prevDriver = activeDriver
-    var prevPanel = activePanel
-
     detachCardHover()
     activeOwner = owner || null
     activeDismissArea = null
@@ -604,79 +465,43 @@ Item {
         pointerOnActiveBarSlot = false
       }
       hoverCloseTimer.stop()
-      sweepClosedDrivers(null, false)
-      // Keep activePanel / activeCard / activeDriver attached while sliding out
-      // so the concave bevels glide smoothly back into the bar edge without blinking.
-      if (prevDriver && prevDriver.progress > 0.001) {
-        if (!prevDriver.closing) prevDriver.slideOut()
-      } else {
-        activePanel = null
-        activeCard = null
-        activeDriver = null
-      }
+      // The last panel stays attached while the shape slides back into the bar.
       return
     }
     switchingByHover = false
 
     var kp = findKeyboardPanel(owner)
-    if (kp) {
-      try {
-        kp.gap = 0
-        kp.margin = chrome.frameBezel
-        kp.borderSpec = Border.none()
-      } catch (e) {}
-
-      var card = findPanelCard(kp)
-      var dismiss = findDismissArea(kp, card)
-      var drv = card ? driverForPanel(kp, card) : null
-      var isSameSectionMorph = kp.morph < 0.999
-
-      if (prevDriver && prevPanel && prevPanel !== kp) {
-        if (isSameSectionMorph) prevDriver.hideForMorph()
-        else prevDriver.slideOut()
-      }
-      sweepClosedDrivers(kp, isSameSectionMorph)
-
-      if (card) {
-        if (drv) {
-          if (!kp.open) drv.slideOut()
-          else if (isSameSectionMorph) drv.snapOpen()
-          else drv.slideIn()
-        } else {
-          try {
-            card.color = Qt.binding(function() { return chrome.bezelFill })
-            card.radius = 18
-          } catch (e) {}
-        }
+    if (!kp) {
+      var pc = findPopupCard(owner)
+      if (pc) {
         try {
-          var hh = Qt.createQmlObject("import QtQuick; HoverHandler {}", card, "CaelestiaCardHover")
-          if (hh) {
-            cardHoverHandler = hh
-            cardHovered = hh.hovered
-          }
+          pc.margin = 0
+          pc.borderSpec = Border.none()
         } catch (e) {}
       }
-      activePanel = kp
-      activeCard = card
-      activeDriver = drv
-      activeDismissArea = dismiss
       return
     }
 
-    sweepClosedDrivers(null, false)
-    if (prevDriver && prevDriver.progress > 0.001) {
-      prevDriver.slideOut()
-    }
-    activePanel = null
-    activeCard = null
-    activeDriver = null
+    kp.gap = 0
+    kp.margin = chrome.frameBezel
+    kp.borderSpec = Border.none()
 
-    var pc = findPopupCard(owner)
-    if (pc) {
-      try {
-        pc.margin = 0
-        pc.borderSpec = Border.none()
-      } catch (e) {}
+    var card = findPanelCard(kp)
+    if (!card) return
+    driverForPanel(kp, card)
+
+    // Glide only from a shape that is on screen; a fresh open starts in place.
+    var gliding = blobP > 0.05
+    blobGlide = gliding
+    activeCard = card
+    activePanel = kp
+    activeDismissArea = findDismissArea(kp, card)
+    if (!gliding) Qt.callLater(function() { chrome.blobGlide = true })
+
+    var hh = Qt.createQmlObject("import QtQuick; HoverHandler {}", card, "CaelestiaCardHover")
+    if (hh) {
+      cardHoverHandler = hh
+      cardHovered = hh.hovered
     }
   }
 
@@ -695,7 +520,7 @@ Item {
       if (next) {
         // Retry once next frame in case KeyboardPanel's contentItem wasn't ready yet
         Qt.callLater(function() {
-          if (chrome.bar && chrome.bar.activePopout === next && !chrome.activeCard) {
+          if (chrome.bar && chrome.bar.activePopout === next && chrome.activePanel !== chrome.findKeyboardPanel(next)) {
             chrome.styleAndAttach(next)
           }
         })
@@ -867,33 +692,27 @@ Item {
   }
 
   // --------------------------------------------------- Seamless GPU Bevel Chrome
-  Variants {
-    model: Quickshell.screens
+  // Drawn inside the panel's own window: card and outline land in the same
+  // frame, where two windows drift a frame apart while moving.
+  Component {
+    id: bezelComponent
 
-    delegate: Component {
-      PanelWindow {
+      Item {
         id: chromeWin
-        required property var modelData
+        property var drv: null
+        anchors.fill: parent
+        z: 10
 
-        screen: modelData
-        color: "transparent"
-        surfaceFormat.opaque: false
-        exclusionMode: ExclusionMode.Ignore
-        WlrLayershell.namespace: "caelestia-popout-chrome"
-        WlrLayershell.layer: WlrLayer.Overlay
-        WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-        mask: Region {}
-
-        anchors { top: true; bottom: true; left: true; right: true }
-
-        readonly property var card: chrome.activeCard
-        readonly property var panel: chrome.activePanel
-        readonly property bool onThisScreen: !!card && !!panel && !!panel.screen && panel.screen.name === modelData.name
-        readonly property real cx: onThisScreen ? card.x : 0
-        readonly property real cy: onThisScreen ? card.y : 0
-        readonly property real cw: onThisScreen ? card.width : 0
-        readonly property real ch: onThisScreen ? card.height : 0
-        readonly property real cop: onThisScreen ? card.opacity : 0
+        readonly property bool onThisScreen: !!drv && drv.backed
+        readonly property real cw: !onThisScreen ? 0
+          : (chrome.barPos === "left" || chrome.barPos === "right") ? Math.max(0, chrome.blobW * chrome.blobP) : chrome.blobW
+        readonly property real ch: !onThisScreen ? 0
+          : (chrome.barPos === "top" || chrome.barPos === "bottom") ? Math.max(0, chrome.blobH * chrome.blobP) : chrome.blobH
+        readonly property real cx: !onThisScreen ? 0
+          : chrome.barPos === "right" ? chrome.blobX + chrome.blobW * (1 - chrome.blobP) : chrome.blobX
+        readonly property real cy: !onThisScreen ? 0
+          : chrome.barPos === "bottom" ? chrome.blobY + chrome.blobH * (1 - chrome.blobP) : chrome.blobY
+        readonly property real cop: onThisScreen ? Math.min(1, chrome.blobP * 4) : 0
         readonly property real cardR: Math.min(18, cw / 2, ch / 2)
         readonly property real earR: Math.min(18, cw / 2, ch / 2)
         readonly property real b: chrome.opaqueBridge
@@ -1715,6 +1534,5 @@ Item {
           }
         }
       }
-    }
   }
 }
