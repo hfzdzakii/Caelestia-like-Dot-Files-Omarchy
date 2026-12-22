@@ -6,3 +6,6 @@
 *.crx
 .env*
 __pycache__/
+
+# "*.lock" above is for lock files, not the lock screen plugin
+!muham.lock/

@@ -113,3 +113,6 @@ end
 local bar_position = read_omarchy_bar_position()
 local workspace_slide_style = (bar_position == "left" or bar_position == "right") and "slidevert" or "slide"
 hl.animation({ leaf = "workspaces", enabled = true, speed = 4.0, bezier = "materialEmphasized", style = workspace_slide_style })
+
+-- Closing a maximized (Super+Alt+F) window keeps the mode: the next window takes its place maximized.
+hl.config({ misc = { exit_window_retains_fullscreen = true } })

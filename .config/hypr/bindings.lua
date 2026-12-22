@@ -95,6 +95,13 @@ do
   local confirm_ms = 2000
 
   o.rebind("SUPER + Q", "Close window (press 2x)", function()
+    -- Mission Control covers the desktop: act on its selected card, not on the
+    -- window hidden underneath. It does its own press-twice confirmation.
+    if #hl.get_layers({ namespace = "muham-overview" }) > 0 then
+      hl.exec_cmd("omarchy-shell shell summon muham.overview " .. o.shell_quote('{"action":"closeSelected"}'))
+      return
+    end
+
     local win = hl.get_active_window()
     if not win or not win.address then
       return

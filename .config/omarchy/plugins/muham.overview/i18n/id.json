@@ -11,7 +11,7 @@
   "closeWindowTooltip": "Tutup jendela",
   "hintFocus": "Klik / Enter: Fokus",
   "hintAll": "Tab: Semua / Saat Ini",
-  "hintClose": "Del: Tutup",
+  "hintClose": "Del / Super+Q ×2 / Klik tengah: Tutup jendela",
   "hintFilter": "Ketik: Filter",
-  "hintDismiss": "Esc: Tutup"
+  "hintDismiss": "Esc: Keluar"
 }

@@ -31,6 +31,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -57,10 +58,6 @@ DISPLAY_TEXT_LIMIT = 8192
 HIDDEN_LIMIT = 3000
 HIDDEN_MAX_AGE = 90 * 24 * 3600
 PASTE_DELAY = 0.15  # same as omarchy-clipboard-paste-text / -file
-
-# The paste scripts read the real history file by index, so the index route is only
-# valid while this helper reads that very same file.
-USING_REAL_HISTORY = HISTORY_PATH == DEFAULT_STATE_DIR / "clipboard-history.json"
 
 
 class DeckClipboardError(Exception):
@@ -474,13 +471,13 @@ def omarchy_bin(name):
 
 
 def plan_paste(key):
-    """Resolve what to run for `key` against the file as it is NOW: the history
-    index of the entry (matched by key, never trusted from an earlier list)."""
+    """Resolve what to paste for `key` against the file as it is NOW (matched by
+    key, never trusted from an earlier list)."""
     raw = read_history(strict=False)
     overlay = read_overlay()
     pin = next((p for p in overlay["pins"] if p["key"] == key), None)
 
-    for index, item in enumerate(raw):
+    for item in raw:
         entry = normalize_entry(item)
         if not entry or entry_key(entry) != key:
             continue
@@ -489,8 +486,6 @@ def plan_paste(key):
             if not os.access(path, os.R_OK) and pin and os.access(pin["path"], os.R_OK):
                 path = pin["path"]
             return {"argv": [omarchy_bin("omarchy-clipboard-paste-file"), entry.get("mime", "image/png"), path]}
-        if USING_REAL_HISTORY and isinstance(item, dict) and item.get("type") == "text":
-            return {"argv": [omarchy_bin("omarchy-clipboard-paste-text"), "--shift-insert", "--history-index", str(index)]}
         return {"text": entry["text"]}
 
     if pin:
@@ -518,9 +513,11 @@ def cmd_paste(key, dry_run):
     if "argv" in plan:
         return subprocess.run(plan["argv"], stdin=subprocess.DEVNULL).returncode
 
-    # Entry that is not (or no longer reachable by index) in the history file: same
-    # steps as omarchy-clipboard-paste-text, with the text on stdin instead of argv.
-    copy = subprocess.run(["wl-copy"], input=plan["text"].encode("utf-8", "surrogatepass"),
+    # Text is copied here instead of by omarchy-clipboard-paste-text: without an
+    # explicit type wl-copy guesses one from the content, and text starting like a
+    # PDF or GIF is then offered only as that file type, so nothing can paste it.
+    text = re.sub(r"\A(?:[^\S\n]*\n)+", "", plan["text"])
+    copy = subprocess.run(["wl-copy", "--type", "text/plain"], input=text.encode("utf-8", "surrogatepass"),
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if copy.returncode != 0:
         raise DeckClipboardError("wl-copy failed")

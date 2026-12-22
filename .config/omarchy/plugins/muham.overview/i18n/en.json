@@ -11,7 +11,7 @@
   "closeWindowTooltip": "Close window",
   "hintFocus": "Click / Enter: Focus",
   "hintAll": "Tab: All / Current",
-  "hintClose": "Del: Close",
+  "hintClose": "Del / Super+Q ×2 / Middle-click: Close window",
   "hintFilter": "Type: Filter",
-  "hintDismiss": "Esc: Close"
+  "hintDismiss": "Esc: Exit"
 }

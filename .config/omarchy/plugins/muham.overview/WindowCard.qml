@@ -16,6 +16,7 @@ Item {
   property bool liveCapture: false
   property bool showWorkspaceBadge: false
   property string closeTooltip: "Close window"
+  property bool armed: false
 
   signal activated(var winData)
   signal closeRequested(var winData)
@@ -77,8 +78,8 @@ Item {
       color: card.highlighted
         ? Util.alpha(Commons.Color.menu.background, 0.96)
         : Util.alpha(Commons.Color.menu.background, 0.86)
-      border.width: card.highlighted ? 2 : 1
-      border.color: card.highlighted
+      border.width: card.highlighted || card.armed ? 2 : 1
+      border.color: card.armed ? Commons.Color.urgent : card.highlighted
         ? Commons.Color.accent
         : (card.activeWindow
           ? Util.alpha(Commons.Color.foreground, 0.42)
@@ -95,8 +96,12 @@ Item {
       anchors.fill: parent
       hoverEnabled: true
       cursorShape: Qt.PointingHandCursor
+      acceptedButtons: Qt.LeftButton | Qt.MiddleButton
       onPositionChanged: function(mouse) { card.pointerMoved(bodyClick, mouse) }
-      onClicked: card.activated(card.windowData)
+      onClicked: function(mouse) {
+        if (mouse.button === Qt.MiddleButton) card.closeRequested(card.windowData)
+        else card.activated(card.windowData)
+      }
     }
 
     // Top title strip: app icon + title + optional workspace chip + close button
@@ -192,9 +197,9 @@ Item {
         width: Style.space(22)
         height: Style.space(22)
         radius: width / 2
-        visible: card.highlighted
+        visible: card.highlighted || card.armed
         z: 2
-        color: card.closeHovered
+        color: card.closeHovered || card.armed
           ? Commons.Color.urgent
           : Util.alpha(Commons.Color.foreground, 0.12)
 
@@ -205,7 +210,7 @@ Item {
         PT {
           anchors.centerIn: parent
           text: "×"
-          color: card.closeHovered ? Commons.Color.background : Commons.Color.menu.text
+          color: card.closeHovered || card.armed ? Commons.Color.background : Commons.Color.menu.text
           font.pixelSize: Style.font.subtitle
           font.bold: true
         }

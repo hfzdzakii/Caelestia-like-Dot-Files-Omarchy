@@ -40,6 +40,8 @@ Item {
   property int revision: 0
   property bool instantClose: false
   property var pendingActivation: null
+  property string closingAddress: ""
+  property string armedAddress: ""  // waiting for the second Super+Q
 
   // Shell bar geometry awareness so content stays balanced around left/right bars
   property string shellBarPosition: "left"
@@ -235,6 +237,15 @@ Item {
   // ------------------------------------------------------------- Lifecycle
   function open(payloadJson) {
     if (root.sessionLocked) return
+    var payload = {}
+    try { payload = JSON.parse(payloadJson || "{}") || {} } catch (e) {}
+    // Sent by the Super+Q binding while the overview covers the desktop.
+    if (payload.action === "closeSelected") {
+      if (root.opened) root.confirmCloseSelected()
+      return
+    }
+    closeCheckTimer.stop()
+    root.armedAddress = ""
     Hyprland.refreshMonitors()
     Hyprland.refreshWorkspaces()
     Hyprland.refreshToplevels()
@@ -353,10 +364,46 @@ Item {
   }
 
   function closeWindow(winData) {
-    if (!winData || !winData.toplevel) return
-    if (typeof winData.toplevel.close === "function") {
-      winData.toplevel.close()
-      afterCloseTimer.restart()
+    if (!winData) return
+    var wayland = winData.toplevel ? winData.toplevel.wayland : null
+    if (!wayland) return
+    root.armedAddress = ""
+    root.closingAddress = winData.address
+    wayland.close()
+    afterCloseTimer.restart()
+    closeCheckTimer.restart()
+  }
+
+  function confirmCloseSelected() {
+    var win = root.visibleWindows[root.selectedIndex]
+    if (!win) return
+    if (root.armedAddress === win.address) {
+      root.closeWindow(win)
+      return
+    }
+    root.armedAddress = win.address
+    disarmTimer.restart()
+  }
+
+  Timer {
+    id: disarmTimer
+    interval: 2000
+    onTriggered: root.armedAddress = ""
+  }
+
+  // A window that survives the close request is usually asking to save. Its
+  // dialog is hidden under the overview, so leave and show that window.
+  Timer {
+    id: closeCheckTimer
+    interval: 900
+    onTriggered: {
+      if (!root.opened) return
+      for (var i = 0; i < root.allWindows.length; i++) {
+        if (root.allWindows[i].address === root.closingAddress) {
+          root.activateWindow(root.allWindows[i])
+          return
+        }
+      }
     }
   }
 
@@ -765,6 +812,7 @@ Item {
                   liveCapture: root.opened
                   showWorkspaceBadge: root.showAllWorkspaces
                   closeTooltip: strings.t("closeWindowTooltip")
+                  armed: modelData.address === root.armedAddress
 
                   onPointerMoved: function(item, mouse) { root.selectFromPointer(index, item, mouse) }
                   onActivated: function(w) { root.activateWindow(w) }
