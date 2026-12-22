@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "caelestia.utilities",
+  "name": "Caelestia Utilities",
+  "version": "1.1.0",
+  "author": "Caelestia",
+  "description": "Caelestia-inspired Material 3 quick utilities, capture tools, and screen recording bar panel for Omarchy Shell",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Utilities",
+    "description": "Opens the Caelestia Quick Utilities & Capture panel",
+    "category": "System",
+    "defaultSection": "right",
+    "allowMultiple": false
+  }
+}

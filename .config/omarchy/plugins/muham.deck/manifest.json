@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "muham.deck",
+  "name": "Deck",
+  "version": "1.0.0",
+  "author": "muham",
+  "description": "Bottom-docked bezel drawer with shared card strip and emoji grid: wallpaper, workspace switcher, clipboard, theme, and emoji",
+  "kinds": [
+    "overlay"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "overlay": "Deck.qml"
+  }
+}

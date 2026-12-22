@@ -1,0 +1,8 @@
+*.bak*
+*-backup-*
+*.lock
+*.pem
+*.key
+*.crx
+.env*
+__pycache__/

@@ -1,0 +1,66 @@
+#!/bin/bash
+# dotsync              commit and push every dotfile change
+# dotsync "message"    same, with your own commit message
+# dotsync add <path>   start tracking a file or folder under $HOME
+# dotsync install      link everything into $HOME (new machine)
+set -euo pipefail
+repo=$(dirname "$(readlink -f "$0")")
+list=$repo/links.txt
+backup=$HOME/dotfiles-backup-$(date +%Y%m%d-%H%M%S)
+
+link() { mkdir -p "$(dirname "$HOME/$1")"; ln -sfn "$repo/$1" "$HOME/$1"; }
+
+case ${1:-} in
+  add)
+    path=$(realpath -s "${2:?usage: dotsync add <path>}")
+    rel=${path#"$HOME"/}
+    [[ $rel != "$path" && -e $path && ! -L $path ]] || { echo "need a real file or folder inside \$HOME" >&2; exit 1; }
+    mkdir -p "$(dirname "$repo/$rel")"
+    cp -a "$path" "$repo/$rel"
+    mkdir -p "$(dirname "$backup/$rel")"
+    mv "$path" "$backup/$rel"
+    link "$rel"
+    echo "$rel" >> "$list"
+    echo "tracked $rel (original kept in $backup). Run dotsync to upload."
+    exit ;;
+  install)
+    while read -r rel; do
+      [[ $(readlink -f "$HOME/$rel") == "$repo/$rel" ]] && continue
+      if [[ -e $HOME/$rel || -L $HOME/$rel ]]; then
+        mkdir -p "$(dirname "$backup/$rel")"
+        mv "$HOME/$rel" "$backup/$rel"
+      fi
+      link "$rel"
+      echo "linked $rel"
+    done < "$list"
+    exit ;;
+esac
+
+# Some programs save by replacing the file, which turns a link back into a
+# normal file. Take that newer copy into the repo and link it again.
+while read -r rel; do
+  if [[ -e $HOME/$rel && $(readlink -f "$HOME/$rel") != "$repo/$rel" ]]; then
+    rm -rf "${repo:?}/$rel"
+    cp -a "$HOME/$rel" "$repo/$rel"
+    rm -rf "${HOME:?}/$rel"
+    link "$rel"
+    echo "relinked $rel"
+  elif [[ ! -e $HOME/$rel ]]; then
+    echo "warning: $HOME/$rel is missing" >&2
+  fi
+done < "$list"
+
+cd "$repo"
+git add -A
+# The repo is public: stop before a credential gets committed.
+if git diff --cached -U0 | grep -qE '^\+.*(BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[A-Za-z0-9]{30}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16})'; then
+  echo "a change looks like it holds a secret; nothing committed. Check: git -C $repo diff --cached" >&2
+  exit 1
+fi
+if git diff --cached --quiet; then
+  echo "no new changes"
+else
+  git commit -qm "${1:-update dotfiles $(date '+%F %H:%M')}"
+fi
+git push -q -u origin HEAD
+echo "pushed"

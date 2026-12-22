@@ -1,0 +1,8 @@
+{
+  "warning.badge": "LOW BATTERY",
+  "warning.title": "Battery at %1%",
+  "warning.body": "Plug in your power adapter soon.",
+  "critical.badge": "CRITICAL · %1%",
+  "critical.title": "Battery critically low",
+  "critical.body": "Connect power adapter immediately."
+}

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "muham.workspace-anim",
+  "name": "Workspace Animation Sync",
+  "version": "1.0.0",
+  "author": "muham",
+  "description": "Keeps Hyprland workspace slide animation horizontal for top/bottom bar and vertical for left/right bar.",
+  "kinds": [
+    "service"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "service": "Service.qml"
+  }
+}

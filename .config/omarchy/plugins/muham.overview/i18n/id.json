@@ -1,0 +1,17 @@
+{
+  "allWorkspaces": "Semua Workspace",
+  "workspaceLabel": "Workspace %1",
+  "windowCount": {
+    "one": "%1 jendela",
+    "other": "%1 jendela"
+  },
+  "emptyWorkspace": "Tidak ada jendela terbuka di workspace ini",
+  "emptyFilter": "Tidak ada jendela cocok dengan \"%1\"",
+  "filterLabel": "Filter: %1",
+  "closeWindowTooltip": "Tutup jendela",
+  "hintFocus": "Klik / Enter: Fokus",
+  "hintAll": "Tab: Semua / Saat Ini",
+  "hintClose": "Del: Tutup",
+  "hintFilter": "Ketik: Filter",
+  "hintDismiss": "Esc: Tutup"
+}

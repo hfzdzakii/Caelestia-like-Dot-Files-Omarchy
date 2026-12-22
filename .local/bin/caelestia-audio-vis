@@ -1,0 +1,339 @@
+#!/usr/bin/env python3
+"""
+caelestia-audio-vis — Lightweight PipeWire live audio spectrum helper.
+
+Captures mono 16 kHz PCM from the default PipeWire sink monitor via `parec`
+(with `pw-cat` fallback), runs a pure-Python radix-2 Cooley-Tukey FFT, and
+prints 22 normalized logarithmic frequency band levels (0.000..1.000) to stdout
+at ~24 FPS for the Caelestia Dashboard QML plugin.
+
+Zero third-party dependencies (stdlib only). Designed to be spawned ONLY while
+the dashboard overlay is visible and terminated immediately on close.
+"""
+
+import atexit
+import math
+import os
+import selectors
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import time
+
+SAMPLE_RATE = 16000
+FFT_SIZE = 256
+NUM_BARS = 22
+FPS = 24.0
+FRAME_DT = 1.0 / FPS
+BYTES_PER_SAMPLE = 2
+
+# Precompute Hann window
+HANN = [0.5 * (1.0 - math.cos(2.0 * math.pi * i / (FFT_SIZE - 1))) for i in range(FFT_SIZE)]
+
+# Precompute bit-reversal indices for radix-2 FFT
+_LOG2_N = int(math.log2(FFT_SIZE))
+BIT_REV = [0] * FFT_SIZE
+for _i in range(FFT_SIZE):
+    _r = 0
+    _x = _i
+    for _ in range(_LOG2_N):
+        _r = (_r << 1) | (_x & 1)
+        _x >>= 1
+    BIT_REV[_i] = _r
+
+# Precompute twiddle factors per stage
+TWIDDLES = []
+_size = 2
+while _size <= FFT_SIZE:
+    _half = _size // 2
+    _step = -2.0 * math.pi / _size
+    TWIDDLES.append([(math.cos(_step * k), math.sin(_step * k)) for k in range(_half)])
+    _size <<= 1
+
+
+def build_band_bins(num_bars: int, fft_size: int, sample_rate: int):
+    """Map FFT bins (1..fft_size//2-1) into logarithmically spaced bands."""
+    max_bin = fft_size // 2 - 1
+    f_min = 65.0
+    f_max = min(7200.0, sample_rate * 0.45)
+    bin_hz = sample_rate / fft_size
+
+    bands = []
+    prev_hi = 1
+    for i in range(num_bars):
+        lo_f = f_min * ((f_max / f_min) ** (i / num_bars))
+        hi_f = f_min * ((f_max / f_min) ** ((i + 1) / num_bars))
+        lo_b = max(1, int(math.floor(lo_f / bin_hz)))
+        hi_b = max(lo_b + 1, int(math.ceil(hi_f / bin_hz)))
+        if lo_b < prev_hi and prev_hi < max_bin:
+            lo_b = prev_hi
+            hi_b = max(lo_b + 1, hi_b)
+        lo_b = min(lo_b, max_bin - 1)
+        hi_b = min(max(lo_b + 1, hi_b), max_bin + 1)
+        prev_hi = hi_b
+        # Slight high-frequency tilt compensation so treble bars stay lively
+        weight = 0.82 + 0.55 * (i / max(1, num_bars - 1))
+        bands.append((lo_b, hi_b, weight))
+    return bands
+
+
+BANDS = build_band_bins(NUM_BARS, FFT_SIZE, SAMPLE_RATE)
+
+
+def fft_magnitudes(samples):
+    """Compute magnitude spectrum (bins 0..FFT_SIZE//2) using iterative radix-2 FFT."""
+    re = [0.0] * FFT_SIZE
+    im = [0.0] * FFT_SIZE
+    for i in range(FFT_SIZE):
+        re[BIT_REV[i]] = samples[i] * HANN[i]
+
+    size = 2
+    stage = 0
+    while size <= FFT_SIZE:
+        half = size >> 1
+        tw = TWIDDLES[stage]
+        for start in range(0, FFT_SIZE, size):
+            for k in range(half):
+                wr, wi = tw[k]
+                idx1 = start + k
+                idx2 = idx1 + half
+                tr = wr * re[idx2] - wi * im[idx2]
+                ti = wr * im[idx2] + wi * re[idx2]
+                re[idx2] = re[idx1] - tr
+                im[idx2] = im[idx1] - ti
+                re[idx1] += tr
+                im[idx1] += ti
+        size <<= 1
+        stage += 1
+
+    half_n = FFT_SIZE >> 1
+    inv_n = 1.0 / (FFT_SIZE * 0.25)
+    return [math.hypot(re[i], im[i]) * inv_n for i in range(half_n + 1)]
+
+
+def spawn_capture():
+    """Spawn a PipeWire monitor capture subprocess outputting s16le mono PCM."""
+    if shutil.which("parec"):
+        cmd = [
+            "parec",
+            "--device", "@DEFAULT_MONITOR@",
+            "--format=s16le",
+            "--channels=1",
+            f"--rate={SAMPLE_RATE}",
+            "--latency-msec=35",
+            "--process-time-msec=20",
+        ]
+        return subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            bufsize=0,
+        )
+
+    if shutil.which("pw-cat"):
+        cmd = [
+            "pw-cat",
+            "--record",
+            "--raw",
+            "--format=s16",
+            "--channels=1",
+            f"--rate={SAMPLE_RATE}",
+            "-P", "stream.capture.sink=true",
+            "-",
+        ]
+        return subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            bufsize=0,
+        )
+
+    return None
+
+
+def main():
+    stop_flag = False
+    proc = None
+
+    def cleanup():
+        nonlocal proc
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=0.3)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        proc = None
+
+    def handle_signal(_signum, _frame):
+        nonlocal stop_flag
+        stop_flag = True
+
+    signal.signal(signal.SIGTERM, handle_signal)
+    signal.signal(signal.SIGINT, handle_signal)
+    atexit.register(cleanup)
+
+    proc = spawn_capture()
+    if proc is None or proc.stdout is None:
+        # Graceful idle fallback if no PipeWire capture binary is available
+        zeros = ",".join("0.000" for _ in range(NUM_BARS))
+        while not stop_flag:
+            try:
+                sys.stdout.write(zeros + "\n")
+                sys.stdout.flush()
+            except BrokenPipeError:
+                break
+            time.sleep(0.25)
+        return 0
+
+    fd = proc.stdout.fileno()
+    os.set_blocking(fd, False)
+    sel = selectors.DefaultSelector()
+    sel.register(fd, selectors.EVENT_READ)
+
+    ring = [0.0] * FFT_SIZE
+    raw_buf = bytearray()
+    bars = [0.0] * NUM_BARS
+    auto_peak = 0.18
+    last_emit = time.monotonic()
+    last_audio_ts = 0.0
+    idle_sent = False
+
+    unpack_scale = 1.0 / 32768.0
+    max_raw_keep = FFT_SIZE * BYTES_PER_SAMPLE * 4
+
+    try:
+        while not stop_flag:
+            if proc.poll() is not None:
+                # Capture process exited unexpectedly; emit idle and wait briefly before retry
+                cleanup()
+                time.sleep(0.4)
+                if stop_flag:
+                    break
+                proc = spawn_capture()
+                if proc is None or proc.stdout is None:
+                    break
+                sel.close()
+                fd = proc.stdout.fileno()
+                os.set_blocking(fd, False)
+                sel = selectors.DefaultSelector()
+                sel.register(fd, selectors.EVENT_READ)
+
+            now = time.monotonic()
+            # When completely quiet and bars have settled to 0, poll less aggressively
+            is_settled_idle = (now - last_audio_ts > 0.6) and all(b < 0.002 for b in bars)
+            wait_s = 0.12 if is_settled_idle else max(0.004, FRAME_DT - (now - last_emit))
+
+            events = sel.select(timeout=wait_s)
+            got_samples = False
+            if events:
+                try:
+                    while True:
+                        chunk = os.read(fd, 4096)
+                        if not chunk:
+                            break
+                        raw_buf.extend(chunk)
+                        if len(raw_buf) > max_raw_keep:
+                            del raw_buf[:-max_raw_keep]
+                except BlockingIOError:
+                    pass
+
+                n_samples = len(raw_buf) // BYTES_PER_SAMPLE
+                if n_samples > 0:
+                    consume = n_samples * BYTES_PER_SAMPLE
+                    shorts = struct.unpack(f"<{n_samples}h", raw_buf[:consume])
+                    del raw_buf[:consume]
+
+                    # Check if buffer has non-zero energy
+                    peak_raw = max(abs(s) for s in shorts)
+                    if peak_raw > 6:
+                        got_samples = True
+                        last_audio_ts = time.monotonic()
+                        idle_sent = False
+
+                    if n_samples >= FFT_SIZE:
+                        tail = shorts[-FFT_SIZE:]
+                        ring = [s * unpack_scale for s in tail]
+                    else:
+                        ring = ring[n_samples:] + [s * unpack_scale for s in shorts]
+
+            now = time.monotonic()
+            if now - last_emit < FRAME_DT:
+                continue
+            last_emit = now
+
+            if got_samples or (now - last_audio_ts < 0.12):
+                mags = fft_magnitudes(ring)
+                raw_levels = []
+                frame_max = 0.0
+                for lo_b, hi_b, weight in BANDS:
+                    # RMS/peak blend per band for punchy yet smooth visuals
+                    peak_bin = 0.0
+                    sum_sq = 0.0
+                    count = hi_b - lo_b
+                    for b in range(lo_b, hi_b):
+                        v = mags[b]
+                        if v > peak_bin:
+                            peak_bin = v
+                        sum_sq += v * v
+                    rms_bin = math.sqrt(sum_sq / count) if count > 0 else 0.0
+                    energy = (0.65 * rms_bin + 0.35 * peak_bin) * weight
+                    # Log compression for human loudness perception
+                    val = math.log1p(energy * 26.0) / math.log1p(26.0)
+                    raw_levels.append(val)
+                    if val > frame_max:
+                        frame_max = val
+
+                # Adaptive normalization with gentle floor so quiet tracks still animate
+                if frame_max > auto_peak:
+                    auto_peak = auto_peak * 0.72 + frame_max * 0.28
+                else:
+                    auto_peak = max(0.14, auto_peak * 0.992)
+
+                norm = 1.0 / max(0.14, auto_peak)
+                for i in range(NUM_BARS):
+                    target = min(1.0, max(0.0, raw_levels[i] * norm))
+                    # Spatial smoothing neighbor blend (light)
+                    if target > bars[i]:
+                        bars[i] = bars[i] * 0.32 + target * 0.68
+                    else:
+                        bars[i] = bars[i] * 0.76 + target * 0.24
+                    if bars[i] < 0.003:
+                        bars[i] = 0.0
+            else:
+                # Smooth release decay to zero when audio stops or sink suspends
+                any_nonzero = False
+                for i in range(NUM_BARS):
+                    if bars[i] > 0.003:
+                        bars[i] *= 0.72
+                        if bars[i] <= 0.003:
+                            bars[i] = 0.0
+                        else:
+                            any_nonzero = True
+                    else:
+                        bars[i] = 0.0
+                if not any_nonzero:
+                    if idle_sent:
+                        continue
+                    idle_sent = True
+
+            line = ",".join(f"{v:.3f}" for v in bars) + "\n"
+            try:
+                sys.stdout.write(line)
+                sys.stdout.flush()
+            except BrokenPipeError:
+                break
+    finally:
+        sel.close()
+        cleanup()
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

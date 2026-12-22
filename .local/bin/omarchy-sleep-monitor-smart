@@ -1,0 +1,88 @@
+#!/bin/bash
+
+# omarchy-sleep-monitor-smart
+#
+# Drop-in user replacement for omarchy-system-sleep-monitor:
+# - Locks the session before Suspend (RAM sleep, no LUKS unlock on wake).
+# - Skips locking before Hibernate because this machine uses full-disk LUKS
+#   encryption and already requires the Omarchy/Plymouth LUKS passphrase on
+#   resume — preventing double password entry.
+
+set -uo pipefail
+
+runtime_dir="${XDG_RUNTIME_DIR:-/tmp}"
+marker_file="${runtime_dir}/omarchy-hibernate-skip-lock"
+
+is_hibernate_in_progress() {
+  # 1) Explicit marker set by omarchy-sleep-guard hibernate (valid for 30s)
+  if [[ -r $marker_file ]]; then
+    local ts now
+    ts=$(<"$marker_file")
+    now=$(date +%s)
+    rm -f "$marker_file"
+    if [[ $ts =~ ^[0-9]+$ ]] && (( now - ts <= 30 )); then
+      return 0
+    fi
+  fi
+
+  # 2) Direct check against systemd jobs (also covers lid-close hibernate or raw systemctl)
+  if systemctl list-jobs --no-legend 2>/dev/null \
+    | grep -qE 'hibernate\.target|systemd-hibernate\.service'; then
+    return 0
+  fi
+
+  return 1
+}
+
+consume_sleep_events() {
+  local line sleep_lock
+  sleep_lock="${OMARCHY_PATH:-/usr/share/omarchy}/bin/omarchy-system-sleep-lock"
+
+  while IFS= read -r line; do
+    if [[ $line == *"boolean true"* ]]; then
+      if is_hibernate_in_progress; then
+        return 0
+      fi
+      "$sleep_lock"
+      return 0
+    fi
+  done
+}
+
+monitor_sleep_events() {
+  local monitor_fd monitor_pid status
+
+  coproc SLEEP_EVENTS {
+    exec dbus-monitor --system \
+      "type='signal',sender='org.freedesktop.login1',interface='org.freedesktop.login1.Manager',member='PrepareForSleep'"
+  }
+  monitor_fd=${SLEEP_EVENTS[0]}
+  monitor_pid=$SLEEP_EVENTS_PID
+
+  cleanup_monitor() {
+    kill "$monitor_pid" 2>/dev/null || true
+    wait "$monitor_pid" 2>/dev/null || true
+  }
+  trap cleanup_monitor EXIT
+
+  consume_sleep_events <&"$monitor_fd"
+  status=$?
+  cleanup_monitor
+  trap - EXIT
+
+  return "$status"
+}
+
+case ${1:-} in
+  --inhibited)
+    monitor_sleep_events
+    exit 0
+    ;;
+esac
+
+exec systemd-inhibit \
+  --what=sleep \
+  --mode=delay \
+  --who=Omarchy \
+  --why="Lock screen before suspend" \
+  "$0" --inhibited

@@ -1,0 +1,19 @@
+#!/bin/bash
+
+# Open-lid handler for Omarchy:
+# - Re-checks hardware lid state (guards against Hyprland replaying switch:off
+#   while the lid is still physically closed).
+# - Clears muham.lock's lid-closed suppression flag before delegating to stock
+#   omarchy-system-lid-open to wake the display and reconcile clamshell state.
+
+set -uo pipefail
+
+lid_closed() {
+  omarchy-hw-laptop-closed && sleep 0.1 && omarchy-hw-laptop-closed
+}
+
+if ! lid_closed; then
+  omarchy-shell lock lidOpen >/dev/null 2>&1 || true
+fi
+
+omarchy-system-lid-open >/dev/null 2>&1 || true

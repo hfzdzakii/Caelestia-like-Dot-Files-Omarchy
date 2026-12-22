@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "caelestia.style",
+  "name": "Caelestia Style Studio",
+  "version": "1.0.0",
+  "author": "Caelestia",
+  "description": "Material 3 wallpaper, Material You scheme, bar layout, and desktop module studio",
+  "kinds": [
+    "overlay"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "overlay": "StyleStudio.qml"
+  }
+}

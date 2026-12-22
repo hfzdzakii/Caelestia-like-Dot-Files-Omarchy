@@ -1,0 +1,319 @@
+#!/bin/bash
+
+# Docker TUI per compose project. Lists every compose project (also ones that
+# are stopped or taken down), expands a project into actions on Enter/click,
+# and opens lazydocker scoped to a project. Bound to SUPER + SHIFT + D in
+# ~/.config/hypr/bindings.lua.
+#
+# Subcommands (used by fzf internally): list, enter, help, run.
+
+SELF=$(realpath "$0")
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/omarchy-docker-projects"
+PROJECTS="$CACHE_DIR/projects.tsv" # name, workdir, config files, services
+STATE="$CACHE_DIR/expanded"        # name of the expanded project
+ACTIONS=(open start stop restart build logs down)
+
+B=$'\e[1m' D=$'\e[2m' G=$'\e[32m' Y=$'\e[33m' C=$'\e[36m' R=$'\e[0m'
+
+# --- project data ----------------------------------------------------------
+
+# Merge what Docker knows now into the cache, so a project stays listed after
+# `down` removes its containers (and can be built again from here).
+refresh_cache() {
+  mkdir -p "$CACHE_DIR"
+  touch "$PROJECTS"
+  docker ps -a --format '{{.Label "com.docker.compose.project"}}	{{.Label "com.docker.compose.project.working_dir"}}	{{.Label "com.docker.compose.project.config_files"}}	{{.Label "com.docker.compose.service"}}' |
+    awk -F'\t' -v cache="$PROJECTS" '
+      $1 != "" {
+        live[$1] = 1; dir[$1] = $2; files[$1] = $3
+        if (!seen[$1 SUBSEP $4]++) svc[$1] = svc[$1] (svc[$1] ? " " : "") $4
+      }
+      END {
+        while ((getline line < cache) > 0) {
+          split(line, f, "\t")
+          if (!(f[1] in live)) print line
+        }
+        for (p in live) print p "\t" dir[p] "\t" files[p] "\t" svc[p]
+      }' | sort -t$'\t' -k1,1 >"$PROJECTS.tmp" && mv "$PROJECTS.tmp" "$PROJECTS"
+}
+
+project_field() { awk -F'\t' -v p="$1" -v n="$2" '$1 == p { print $n }' "$PROJECTS"; }
+
+# --- list ------------------------------------------------------------------
+
+# Each line: kind <TAB> project <TAB> action <TAB> what is shown.
+list() {
+  refresh_cache
+  local expanded running total name state
+  expanded=$(cat "$STATE" 2>/dev/null)
+
+  declare -A up all
+  while IFS=$'\t' read -r name state; do
+    [[ -z $name ]] && continue
+    all[$name]=$((${all[$name]:-0} + 1))
+    [[ $state == running ]] && up[$name]=$((${up[$name]:-0} + 1))
+  done < <(docker ps -a --format '{{.Label "com.docker.compose.project"}}	{{.State}}')
+
+  while IFS=$'\t' read -r name _; do
+    running=${up[$name]:-0} total=${all[$name]:-0}
+    if ((total == 0)); then
+      state="${D}○ down (no containers)${R}"
+    elif ((running == 0)); then
+      state="${D}○ stopped  0/$total${R}"
+    elif ((running == total)); then
+      state="${G}● running  $running/$total${R}"
+    else
+      state="${Y}◐ partial  $running/$total${R}"
+    fi
+
+    if [[ $name == "$expanded" ]]; then
+      printf 'project\t%s\t\t%s▾ %-22s%s %s\n' "$name" "$B" "$name" "$R" "$state"
+      for a in "${ACTIONS[@]}"; do
+        printf 'action\t%s\t%s\t    %s%-9s%s %s%s%s\n' "$name" "$a" "$C" "${a^}" "$R" "$D" "$(summary "$a")" "$R"
+      done
+    else
+      printf 'project\t%s\t\t▸ %-22s %s\n' "$name" "$name" "$state"
+    fi
+  done <"$PROJECTS"
+
+  printf 'all\t\t\t%s  All containers%s\n' "$D" "$R"
+}
+
+summary() {
+  case $1 in
+  open) echo "lazydocker for this project" ;;
+  start) echo "start the stopped containers" ;;
+  stop) echo "stop the containers, free RAM" ;;
+  restart) echo "stop, then start again" ;;
+  build) echo "rebuild images, recreate, start" ;;
+  logs) echo "follow the logs of every service" ;;
+  down) echo "remove containers + network" ;;
+  esac
+}
+
+# --- help (preview pane, toggled with h) -----------------------------------
+
+help() {
+  local kind=$1 name=$2 action=$3
+  case $kind in
+  all)
+    cat <<EOF
+${B}All containers${R}
+
+Opens lazydocker with every container on this
+machine in one list, without grouping by project.
+EOF
+    ;;
+  project)
+    cat <<EOF
+${B}$name${R}
+
+Folder:   $(project_field "$name" 2)
+Services: $(project_field "$name" 4)
+
+Press Enter (or click) to show or hide the
+actions for this project:
+
+  ${C}Open${R}     lazydocker scoped to this project
+  ${C}Start${R}    start stopped containers
+  ${C}Stop${R}     stop containers, frees RAM
+  ${C}Restart${R}  stop, then start again
+  ${C}Build${R}    rebuild images and start
+  ${C}Logs${R}     follow logs of every service
+  ${C}Down${R}     remove containers and network
+
+Move onto an action for the full explanation.
+EOF
+    ;;
+  action)
+    case $action in
+    open) cat <<EOF
+${B}Open${R}  —  lazydocker for $name
+
+Opens lazydocker from the project folder.
+The ${B}Services${R} panel shows only this project's
+containers; everything else is under
+${B}Standalone Containers${R}.
+
+Quit lazydocker with ${B}q${R} to come back here.
+
+Inside lazydocker:
+  ${B}[ ]${R}     switch Logs / Stats / Env / Top
+  ${B}Enter${R}   focus the right panel (scroll logs)
+  ${B}1-6${R}     jump to a side panel
+  ${B}x${R}       all keys for the current panel
+EOF
+      ;;
+    start) cat <<EOF
+${B}Start${R}  —  docker compose start
+
+Starts the existing containers again. Nothing
+is rebuilt or recreated, so this is the fastest
+way back after ${B}Stop${R}.
+
+Does nothing after ${B}Down${R} (there are no
+containers left): use ${B}Build${R} instead.
+EOF
+      ;;
+    stop) cat <<EOF
+${B}Stop${R}  —  docker compose stop
+
+Stops every container of the project. Their RAM
+and CPU are released, but the containers stay,
+so ${B}Start${R} brings them back in seconds.
+
+Data in volumes is untouched.
+EOF
+      ;;
+    restart) cat <<EOF
+${B}Restart${R}  —  docker compose restart
+
+Stops and starts every container. Useful when a
+service is stuck or after changing a config that
+is read at startup.
+
+Does not pick up a changed image or compose
+file: use ${B}Build${R} for that.
+EOF
+      ;;
+    build) cat <<EOF
+${B}Build${R}  —  docker compose up -d --build
+
+Rebuilds the images that have a build section,
+recreates containers whose image or config
+changed, and starts everything.
+
+Use after changing code, a Dockerfile, the
+compose file or .env, or to bring a project
+back after ${B}Down${R}. Slower than ${B}Start${R}.
+EOF
+      ;;
+    logs) cat <<EOF
+${B}Logs${R}  —  docker compose logs -f
+
+Follows the logs of every service, colored by
+service, starting with the last 100 lines.
+
+Press ${B}Ctrl+C${R} to stop following and come back.
+EOF
+      ;;
+    down) cat <<EOF
+${B}Down${R}  —  docker compose down
+
+Stops and ${B}removes${R} the containers and the
+project network. Volumes (databases, uploads)
+are kept, so no data is lost.
+
+Frees the same RAM as ${B}Stop${R}; coming back takes
+longer (${B}Build${R} recreates everything). The project
+stays in this list. Asks for confirmation.
+EOF
+      ;;
+    esac
+    ;;
+  esac
+}
+
+# --- actions ---------------------------------------------------------------
+
+# docker compose for a project, from its folder, with its files and every
+# known service named, so services behind a profile are included too.
+compose() {
+  local name=$1 dir files
+  shift
+  dir=$(project_field "$name" 2)
+  files=$(project_field "$name" 3)
+  local args=(-p "$name")
+  local IFS=,
+  for f in $files; do [[ -f $f ]] && args+=(-f "$f"); done
+  unset IFS
+  (cd "$dir" 2>/dev/null || cd ~; docker compose "${args[@]}" "$@")
+}
+
+services() { project_field "$1" 4; }
+
+pause() {
+  echo
+  read -rsn1 -p "${D}Press any key to go back…${R}"
+}
+
+run() {
+  local name=$1 action=$2 svc
+  read -ra svc <<<"$(services "$name")"
+  clear
+  case $action in
+  open)
+    cd "$(project_field "$name" 2)" 2>/dev/null || cd ~
+    lazydocker -p "$name"
+    return
+    ;;
+  start) echo "${B}Starting $name…${R}"; compose "$name" start "${svc[@]}" ;;
+  stop) echo "${B}Stopping $name…${R}"; compose "$name" stop "${svc[@]}" ;;
+  restart) echo "${B}Restarting $name…${R}"; compose "$name" restart "${svc[@]}" ;;
+  build) echo "${B}Building and starting $name…${R}"; compose "$name" up -d --build "${svc[@]}" ;;
+  logs)
+    echo "${B}Logs of $name${R} ${D}(Ctrl+C to go back)${R}"
+    trap 'true' INT
+    compose "$name" logs -f --tail 100 "${svc[@]}"
+    trap - INT
+    return
+    ;;
+  down)
+    echo "${B}Down $name${R}: removes its containers and network (volumes are kept)."
+    if gum confirm "Take $name down?" --default=false; then
+      compose "$name" down "${svc[@]}"
+    else
+      echo "Cancelled."
+    fi
+    ;;
+  esac
+  pause
+}
+
+# What Enter / click does on the focused line, as fzf actions.
+enter() {
+  local kind=$1 name=$2 action=$3
+  case $kind in
+  project)
+    if [[ $(cat "$STATE" 2>/dev/null) == "$name" ]]; then
+      : >"$STATE"
+    else
+      echo "$name" >"$STATE"
+    fi
+    echo "reload-sync($SELF list)"
+    ;;
+  action) echo "execute($SELF run {2} {3})+reload-sync($SELF list)" ;;
+  all) echo "execute(lazydocker)" ;;
+  esac
+}
+
+# --- main ------------------------------------------------------------------
+
+case ${1:-} in
+list) list; exit ;;
+help) help "$2" "$3" "$4"; exit ;;
+enter) enter "$2" "$3" "$4"; exit ;;
+run) run "$2" "$3"; exit ;;
+esac
+
+# Without direct socket access every docker call would need its own prompt;
+# fall back to Omarchy's launcher (polkit prompt, all containers).
+if omarchy-sudo-docker; then
+  exec omarchy-launch-docker-tui
+fi
+
+: >"$CACHE_DIR/expanded" 2>/dev/null
+
+exec fzf --ansi --no-input --no-sort --layout=reverse --track --id-nth=1,2,3 \
+  --delimiter=$'\t' --with-nth=4 \
+  --header="Docker Compose Projects" --header-first \
+  --footer="↑↓ navigate • enter/click expand or run • h help • q quit" \
+  --pointer='▌' --gutter=' ' --info=hidden --no-scrollbar \
+  --preview="$SELF help {1} {2} {3}" --preview-window=hidden,right,50%,wrap,border-left \
+  --bind="start:reload-sync($SELF list)" \
+  --bind="enter:transform($SELF enter {1} {2} {3})" \
+  --bind="left-click:transform($SELF enter {1} {2} {3})" \
+  --bind="h:toggle-preview,?:toggle-preview" \
+  --bind="j:down,k:up,q:abort,esc:abort" \
+  --bind="ctrl-r:reload-sync($SELF list)" \
+  </dev/null

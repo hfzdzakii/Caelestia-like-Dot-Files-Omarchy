@@ -1,0 +1,17 @@
+{
+  "allWorkspaces": "All Workspaces",
+  "workspaceLabel": "Workspace %1",
+  "windowCount": {
+    "one": "%1 window",
+    "other": "%1 windows"
+  },
+  "emptyWorkspace": "No open windows in this workspace",
+  "emptyFilter": "No windows match \"%1\"",
+  "filterLabel": "Filter: %1",
+  "closeWindowTooltip": "Close window",
+  "hintFocus": "Click / Enter: Focus",
+  "hintAll": "Tab: All / Current",
+  "hintClose": "Del: Close",
+  "hintFilter": "Type: Filter",
+  "hintDismiss": "Esc: Close"
+}

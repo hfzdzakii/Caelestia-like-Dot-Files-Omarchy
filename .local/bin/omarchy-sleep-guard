@@ -1,0 +1,137 @@
+#!/bin/bash
+
+# omarchy-sleep-guard <suspend|hibernate>
+#
+# Suspend/hibernate with true instant blackout and clear feedback:
+# - Checks AC adapter and any active sleep block inhibitor BEFORE blanking so
+#   rejected requests never flicker the screen.
+# - Immediately turns off panel backlight, DPMS, and keyboard backlight so the
+#   screen stays completely dark from millisecond 0 (even through lock-screen
+#   preparation, trailing mouse release, or NVIDIA VT switches during hibernate).
+# - Restores exact saved brightness, DPMS, and keyboard backlight ONLY when
+#   systemd emits PrepareForSleep(false) upon actual resume (or immediately if
+#   `systemctl` fails).
+
+set -uo pipefail
+
+action=${1:-}
+case $action in
+  suspend)
+    glyph="󰒲"
+    headline="Can't suspend"
+    ;;
+  hibernate)
+    glyph="󰤄"
+    headline="Can't hibernate"
+    ;;
+  *)
+    echo "Usage: omarchy-sleep-guard <suspend|hibernate>" >&2
+    exit 2
+    ;;
+esac
+
+runtime_dir="${XDG_RUNTIME_DIR:-/tmp}"
+id_file="${runtime_dir}/omarchy-sleep-guard.id"
+watcher_pid_file="${runtime_dir}/omarchy-sleep-guard-resume.pid"
+hibernate_marker="${runtime_dir}/omarchy-hibernate-skip-lock"
+
+notify() {
+  local replace_id=0 new_id
+  [[ -r $id_file ]] && replace_id=$(<"$id_file")
+  [[ $replace_id =~ ^[0-9]+$ ]] || replace_id=0
+
+  new_id=$(omarchy-notification-send -p -g "$glyph" -u normal -t 4000 \
+    -r "$replace_id" "$headline" "$1")
+  [[ $new_id =~ ^[0-9]+$ ]] && echo "$new_id" >"$id_file"
+}
+
+if omarchy-power-present; then
+  notify "Unplug your power adapter first to ${action}."
+  exit 1
+fi
+
+# Check for any other sleep block inhibitor before blanking to avoid screen flicker.
+blocker=$(systemd-inhibit --list --json=short 2>/dev/null \
+  | jq -r '[.[] | select(.mode == "block" and (.what | test("sleep")))][0] | if . then "\(.who)\(if (.why // "") != "" then " (\(.why))" else "" end)" else empty end' 2>/dev/null || true)
+if [[ -n $blocker ]]; then
+  notify "Blocked by ${blocker}."
+  exit 1
+fi
+
+# Record current internal panel brightness so we can restore it cleanly on resume.
+disp_dev="$(omarchy-hw-display 2>/dev/null || true)"
+saved_brightness=""
+if [[ -n $disp_dev ]]; then
+  saved_brightness="$(brightnessctl -d "$disp_dev" g 2>/dev/null || true)"
+fi
+
+restore_display() {
+  if [[ -n $disp_dev && $saved_brightness =~ ^[0-9]+$ && $saved_brightness -gt 0 ]]; then
+    brightnessctl -d "$disp_dev" set "$saved_brightness" >/dev/null 2>&1 || true
+  fi
+  omarchy-system-wake >/dev/null 2>&1 || true
+}
+
+# Stop any stale resume watcher from an earlier aborted attempt.
+if [[ -r $watcher_pid_file ]]; then
+  old_pid=$(<"$watcher_pid_file")
+  [[ $old_pid =~ ^[0-9]+$ ]] && kill "$old_pid" 2>/dev/null || true
+  rm -f "$watcher_pid_file"
+fi
+
+# Arm a detached resume watcher BEFORE blanking so PrepareForSleep(false) is
+# guaranteed to restore exact brightness + DPMS + keyboard backlight on wake.
+setsid bash -c '
+  disp_dev="$1"
+  saved="$2"
+  pid_file="$3"
+  echo "$$" > "$pid_file"
+
+  coproc DBUS_MON {
+    exec dbus-monitor --system \
+      "type='\''signal'\'',sender='\''org.freedesktop.login1'\'',interface='\''org.freedesktop.login1.Manager'\'',member='\''PrepareForSleep'\''"
+  }
+  mon_pid=$DBUS_MON_PID
+  trap '\''kill "$mon_pid" 2>/dev/null || true; rm -f "$pid_file"'\'' EXIT
+
+  while IFS= read -r line <&"${DBUS_MON[0]}"; do
+    if [[ $line == *"boolean false"* ]]; then
+      if [[ -n $disp_dev && $saved =~ ^[0-9]+$ && $saved -gt 0 ]]; then
+        brightnessctl -d "$disp_dev" set "$saved" >/dev/null 2>&1 || true
+      fi
+      omarchy-system-wake >/dev/null 2>&1 || true
+      exit 0
+    fi
+  done
+' _ "$disp_dev" "$saved_brightness" "$watcher_pid_file" </dev/null >/dev/null 2>&1 &
+
+# Mark Hibernate so omarchy-sleep-monitor-smart skips redundant Lock Screen
+# (LUKS already prompts for password on hibernate resume).
+if [[ $action == "hibernate" ]]; then
+  date +%s > "$hibernate_marker"
+else
+  rm -f "$hibernate_marker"
+fi
+
+# Instant blackout: backlight to 0 + DPMS off + keyboard backlight off.
+if [[ -n $disp_dev ]]; then
+  brightnessctl -d "$disp_dev" set 0 >/dev/null 2>&1 || true
+fi
+omarchy-brightness-display off >/dev/null 2>&1 || true
+omarchy-brightness-keyboard off >/dev/null 2>&1 || true
+
+# Dispatch sleep/hibernate. Do NOT wake on exit 0 because `systemctl` returns
+# asynchronously before the kernel finishes freezing RAM / writing hibernate image.
+if ! output=$(systemctl "$action" 2>&1); then
+  rm -f "$hibernate_marker"
+  if [[ -r $watcher_pid_file ]]; then
+    wpid=$(<"$watcher_pid_file")
+    [[ $wpid =~ ^[0-9]+$ ]] && kill "$wpid" 2>/dev/null || true
+    rm -f "$watcher_pid_file"
+  fi
+  restore_display
+  who=$(systemd-inhibit --list --json=short 2>/dev/null \
+    | jq -r '[.[] | select(.mode == "block" and (.what | test("sleep")))][0] | if . then "\(.who)\(if (.why // "") != "" then " (\(.why))" else "" end)" else empty end' 2>/dev/null || true)
+  notify "${who:+Blocked by $who. }${output##*: }"
+  exit 1
+fi

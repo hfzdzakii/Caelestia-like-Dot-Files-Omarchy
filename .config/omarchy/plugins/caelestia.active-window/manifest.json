@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "caelestia.active-window",
+  "name": "Caelestia Active Window",
+  "version": "1.0.0",
+  "author": "Caelestia",
+  "description": "Vertical-capable active application icon and title widget with Desktop fallback",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Active Window",
+    "description": "Shows the active app icon and title (or Desktop when empty)",
+    "category": "Compositor",
+    "allowMultiple": false,
+    "defaultSection": "center"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "caelestia.ambient-clock",
+  "name": "Caelestia Ambient Clock",
+  "version": "1.0.0",
+  "author": "Caelestia",
+  "description": "Minimalist editorial desktop clock, date, and subtle now-playing indicator rendered behind windows.",
+  "kinds": [
+    "service"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "service": "AmbientClock.qml"
+  }
+}

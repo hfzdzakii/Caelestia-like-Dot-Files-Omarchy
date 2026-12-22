@@ -1,0 +1,205 @@
+#!/bin/bash
+
+set -euo pipefail
+
+ANIM_DIR="$HOME/.config/omarchy/branding/cat-memes-animated"
+QML_DIR="$HOME/.local/share/omarchy-cat-screensaver"
+STATE_DIR="$HOME/.local/state/omarchy"
+LAST_FILE="$STATE_DIR/cat-screensaver-last"
+PID_FILE="${XDG_RUNTIME_DIR:-/tmp}/omarchy-cat-screensaver.pid"
+ROLL_INTERVAL_MS="${OMARCHY_CAT_INTERVAL_MS:-14000}"
+
+usage() {
+  cat <<'EOF'
+Usage: omarchy-cat-screensaver <play|force|stop|list|preview <name>|restore>
+
+Animated full-color pixel-art viral cat meme screensaver for Omarchy (Quickshell).
+
+Commands:
+  play [force]       Launch animated cat screensaver (rolls randomly every 14s)
+  force              Shortcut for `play force` (ignores screensaver-off toggle)
+  stop               Stop a running animated cat screensaver
+  list               List available animated cat memes
+  preview <name>     Play a specific cat meme pinned (e.g. nyan, bongo, pop, maxwell, crying)
+  restore            Switch idle & menu back to stock Omarchy screensaver
+EOF
+}
+
+collect_memes() {
+  shopt -s nullglob
+  MEMES=("$ANIM_DIR"/*.gif "$ANIM_DIR"/*.webp)
+  shopt -u nullglob
+  if ((${#MEMES[@]} == 0)); then
+    echo "No animated cat memes found in $ANIM_DIR" >&2
+    return 1
+  fi
+}
+
+is_running() {
+  [[ -f "$PID_FILE" ]] || return 1
+  local pid
+  pid=$(<"$PID_FILE")
+  [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null
+}
+
+cmd_stop() {
+  if [[ -f "$PID_FILE" ]]; then
+    local pid
+    pid=$(<"$PID_FILE")
+    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+      kill "$pid" 2>/dev/null || true
+    fi
+    rm -f "$PID_FILE"
+  fi
+  pkill -f "quickshell.*omarchy-cat-screensaver" 2>/dev/null || true
+  hyprctl eval 'hl.config({ cursor = { invisible = false } })' &>/dev/null ||
+    hyprctl keyword cursor:invisible false &>/dev/null || true
+}
+
+launch_qml() {
+  local initial_idx="$1"
+  local pinned="$2"
+
+  if is_running; then
+    exit 0
+  fi
+
+  mkdir -p "$STATE_DIR"
+  basename "${MEMES[$initial_idx]}" >"$LAST_FILE"
+
+  local files_joined=""
+  local f
+  for f in "${MEMES[@]}"; do
+    files_joined+="${f}"$'\n'
+  done
+
+  cleanup() {
+    rm -f "$PID_FILE"
+    hyprctl eval 'hl.config({ cursor = { invisible = false } })' &>/dev/null ||
+      hyprctl keyword cursor:invisible false &>/dev/null || true
+  }
+  trap cleanup EXIT INT TERM HUP QUIT
+
+  hyprctl eval 'hl.config({ cursor = { invisible = true } })' &>/dev/null ||
+    hyprctl keyword cursor:invisible true &>/dev/null || true
+
+  OMARCHY_CAT_FILES="$files_joined" \
+  OMARCHY_CAT_INITIAL="$initial_idx" \
+  OMARCHY_CAT_PINNED="$pinned" \
+  OMARCHY_CAT_INTERVAL_MS="$ROLL_INTERVAL_MS" \
+    quickshell -n -p "$QML_DIR" &
+  local qs_pid=$!
+  echo "$qs_pid" >"$PID_FILE"
+  wait "$qs_pid" || true
+}
+
+cmd_play() {
+  local force="${1:-}"
+  if [[ "$force" != "force" && "$force" != "--force" ]]; then
+    if command -v omarchy-toggle-enabled >/dev/null 2>&1 && omarchy-toggle-enabled screensaver-off; then
+      exit 1
+    fi
+  fi
+
+  collect_memes
+
+  local last=""
+  [[ -f "$LAST_FILE" ]] && last=$(<"$LAST_FILE")
+
+  local candidate_indices=()
+  local i
+  for ((i = 0; i < ${#MEMES[@]}; i++)); do
+    if [[ "$(basename "${MEMES[$i]}")" != "$last" ]]; then
+      candidate_indices+=("$i")
+    fi
+  done
+  if ((${#candidate_indices[@]} == 0)); then
+    candidate_indices=(0)
+  fi
+
+  local pick="${candidate_indices[$((RANDOM % ${#candidate_indices[@]}))]}"
+  launch_qml "$pick" "0"
+}
+
+cmd_preview() {
+  local query="${1:-}"
+  if [[ -z "$query" ]]; then
+    echo "Missing meme name. Run: omarchy-cat-screensaver list" >&2
+    exit 1
+  fi
+  collect_memes
+
+  local matches=()
+  local i base
+  for ((i = 0; i < ${#MEMES[@]}; i++)); do
+    base=$(basename "${MEMES[$i]}")
+    if [[ "$base" == "$query" || "${base%.*}" == "$query" ]]; then
+      matches=("$i")
+      break
+    elif [[ "${base,,}" == *"${query,,}"* ]]; then
+      matches+=("$i")
+    fi
+  done
+
+  if ((${#matches[@]} == 0)); then
+    echo "No animated cat meme matching '$query' in $ANIM_DIR" >&2
+    exit 1
+  elif ((${#matches[@]} > 1)); then
+    echo "Ambiguous match for '$query':" >&2
+    for i in "${matches[@]}"; do
+      echo "  $(basename "${MEMES[$i]}")" >&2
+    done
+    exit 1
+  fi
+
+  launch_qml "${matches[0]}" "1"
+}
+
+cmd_list() {
+  collect_memes
+  local last=""
+  [[ -f "$LAST_FILE" ]] && last=$(<"$LAST_FILE")
+  local f base mark
+  for f in "${MEMES[@]}"; do
+    base=$(basename "$f")
+    mark=" "
+    [[ "$base" == "$last" ]] && mark="*"
+    printf "%s %s\n" "$mark" "$base"
+  done
+}
+
+cmd_restore() {
+  cmd_stop
+  omarchy plugin disable muham.idle 2>/dev/null || true
+  omarchy plugin enable omarchy.idle 2>/dev/null || true
+  echo "Restored stock Omarchy idle plugin. To also remove the menu override, delete the system.screensaver line from ~/.config/omarchy/extensions/omarchy-menu.jsonc."
+}
+
+case "${1:-}" in
+play | start)
+  cmd_play "${2:-}"
+  ;;
+force)
+  cmd_play force
+  ;;
+stop)
+  cmd_stop
+  ;;
+list)
+  cmd_list
+  ;;
+preview | set)
+  cmd_preview "${2:-}"
+  ;;
+restore)
+  cmd_restore
+  ;;
+-h | --help | "")
+  usage
+  ;;
+*)
+  echo "Unknown command: $1" >&2
+  usage >&2
+  exit 1
+  ;;
+esac

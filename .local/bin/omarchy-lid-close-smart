@@ -1,0 +1,21 @@
+#!/bin/bash
+
+# Close-lid handler for Omarchy on AC/battery:
+# - When no external monitor is attached (even while AC power is connected):
+#   stop any unlocked cat screensaver, notify muham.lock that the lid is closed
+#   so AC cat screensaver stays suppressed, run stock omarchy-system-lid-close
+#   to lock/reconcile clamshell, and immediately turn off display & keyboard.
+# - When an external monitor is attached: preserve stock clamshell mode.
+
+set -uo pipefail
+
+if omarchy-hw-laptop-closed && ! omarchy-hw-external-monitors; then
+  "$HOME/.local/bin/omarchy-cat-screensaver" stop >/dev/null 2>&1 || true
+  omarchy-shell lock lidClosed >/dev/null 2>&1 || true
+  omarchy-system-lid-close >/dev/null 2>&1 || true
+  omarchy-shell lock lidClosed >/dev/null 2>&1 || true
+  omarchy-brightness-keyboard off >/dev/null 2>&1 || true
+  omarchy-brightness-display off >/dev/null 2>&1 || true
+else
+  omarchy-system-lid-close >/dev/null 2>&1 || true
+fi

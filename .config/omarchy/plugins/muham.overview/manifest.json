@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "muham.overview",
+  "name": "Mission Control",
+  "version": "1.0.0",
+  "author": "muham",
+  "description": "macOS-style Mission Control overview showing live shrunk previews of open windows",
+  "kinds": [
+    "overlay"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "overlay": "Overview.qml"
+  }
+}

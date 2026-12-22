@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "caelestia.session",
+  "name": "Caelestia Session",
+  "version": "2.0.0",
+  "author": "Caelestia",
+  "description": "Right-edge bezel-merged power drawer with bottom bar power button",
+  "kinds": [
+    "bar-widget",
+    "overlay"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "barWidget": "BarWidget.qml",
+    "overlay": "Session.qml"
+  },
+  "barWidget": {
+    "displayName": "Power",
+    "description": "Opens the right-edge power drawer",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

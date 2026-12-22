@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "caelestia.launcher",
+  "name": "Caelestia Launcher",
+  "version": "1.0.0",
+  "author": "Caelestia",
+  "description": "Material 3 Spotlight app launcher, safe instant calculator, and quick command palette",
+  "kinds": [
+    "overlay"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "overlay": "Launcher.qml"
+  }
+}

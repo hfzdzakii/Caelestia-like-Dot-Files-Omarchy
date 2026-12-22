@@ -1,0 +1,138 @@
+{
+  "bar": {
+    "background": "opaque",
+    "id": "muham.bar",
+    "layout": {
+      "center": [
+        {
+          "id": "caelestia.active-window"
+        }
+      ],
+      "centerBegin": [],
+      "centerEnd": [
+        {
+          "id": "omarchy.system-update"
+        }
+      ],
+      "left": [
+        {
+          "id": "omarchy.menu"
+        },
+        {
+          "id": "muham.workspaces"
+        }
+      ],
+      "right": [
+        {
+          "id": "omarchy.tray"
+        },
+        {
+          "id": "omarchy.keyboard-layout"
+        },
+        {
+          "id": "omarchy.agents"
+        },
+        {
+          "id": "omarchy.bluetooth"
+        },
+        {
+          "id": "omarchy.network"
+        },
+        {
+          "id": "caelestia.notif-center"
+        },
+        {
+          "id": "omarchy.power"
+        },
+        {
+          "id": "caelestia.session"
+        }
+      ],
+      "tray": [
+        {
+          "id": "superwhisper.panel"
+        }
+      ]
+    },
+    "position": "left"
+  },
+  "cloneSourceRestores": [
+    "muham.battery",
+    "muham.notifications",
+    "muham.lock",
+    "muham.osd",
+    "muham.idle"
+  ],
+  "disabledPlugins": [
+    "omarchy.battery",
+    "omarchy.notifications",
+    "omarchy.lock",
+    "omarchy.osd",
+    "omarchy.idle"
+  ],
+  "dock": {
+    "pinned": [
+      "folio",
+      "chromium",
+      "foot",
+      "omacalc",
+      "omawrite",
+      "X",
+      "YouTube"
+    ],
+    "position": "bottom",
+    "visibility": "off"
+  },
+  "idle": {
+    "lock": 300,
+    "screensaver": 150
+  },
+  "plugins": [
+    {
+      "id": "io.voxtype.settings"
+    },
+    {
+      "id": "muham.battery"
+    },
+    {
+      "id": "muham.notifications"
+    },
+    {
+      "id": "caelestia.ambient-clock"
+    },
+    {
+      "id": "caelestia.dashboard"
+    },
+    {
+      "id": "caelestia.session"
+    },
+    {
+      "id": "muham.lock"
+    },
+    {
+      "id": "muham.osd"
+    },
+    {
+      "id": "caelestia.launcher"
+    },
+    {
+      "id": "caelestia.style"
+    },
+    {
+      "id": "muham.idle"
+    },
+    {
+      "id": "caelestia.frame"
+    },
+    {
+      "id": "muham.workspace-anim"
+    },
+    {
+      "id": "muham.deck"
+    },
+    {
+      "id": "muham.overview"
+    }
+  ],
+  "version": 1
+}

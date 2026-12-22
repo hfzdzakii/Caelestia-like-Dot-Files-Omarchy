@@ -1,0 +1,30 @@
+#!/bin/bash
+
+# omarchy-power-blank <logout|reboot|shutdown>
+#
+# Immediately turns off displays and keyboard backlight before handing off to
+# `omarchy-system`, so the user never stares at a frozen screen while apps close
+# and the system powers down or reboots. Restores display if dispatch fails.
+
+set -uo pipefail
+
+action="${1:-}"
+case "$action" in
+  logout|reboot|shutdown) ;;
+  *)
+    echo "Usage: omarchy-power-blank <logout|reboot|shutdown>" >&2
+    exit 2
+    ;;
+esac
+
+omarchy-brightness-display off >/dev/null 2>&1 || true
+omarchy-brightness-keyboard off >/dev/null 2>&1 || true
+
+# Re-assert DPMS off briefly after mouse/key release so a trailing input event
+# does not wake the display while apps are shutting down.
+( sleep 0.15; omarchy-brightness-display off >/dev/null 2>&1 || true ) &
+
+if ! omarchy-system "$action"; then
+  omarchy-system-wake >/dev/null 2>&1 || true
+  exit 1
+fi

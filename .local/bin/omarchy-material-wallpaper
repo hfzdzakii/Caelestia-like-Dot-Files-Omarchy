@@ -1,0 +1,655 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# omarchy-material-wallpaper
+# Material You (MD3) dynamic theming & wallpaper picker for Omarchy Linux.
+# Uses matugen to derive a Material Design 3 palette from any wallpaper,
+# harmonizes terminal/Neovim ANSI colors for high contrast, writes the
+# ~/.config/omarchy/themes/caelestia-dynamic theme, and applies it live via
+# `omarchy theme set caelestia-dynamic`.
+
+THEME_SLUG="caelestia-dynamic"
+THEME_DIR="$HOME/.config/omarchy/themes/$THEME_SLUG"
+THEME_BG_DIR="$THEME_DIR/backgrounds"
+SOURCE_RECORD="$THEME_DIR/.source-wallpaper"
+CURRENT_BG_LINK="$HOME/.local/state/omarchy/current/background"
+CURRENT_THEME_NAME_FILE="$HOME/.local/state/omarchy/current/theme.name"
+THEME_BG_STATE="$HOME/.local/state/omarchy/theme-backgrounds/$THEME_SLUG"
+
+MATUGEN_BIN="${MATUGEN_BIN:-$HOME/.local/bin/matugen}"
+if [[ ! -x "$MATUGEN_BIN" ]]; then
+  MATUGEN_BIN="$(command -v matugen || true)"
+fi
+
+MODE="dark"
+SCHEME_TYPE="tonal-spot"
+SOURCE_INDEX="0"
+PREFER=""
+CONTRAST=""
+ACTION=""
+IMAGE_ARG=""
+DO_NOTIFY=true
+
+usage() {
+  cat <<'EOF'
+Usage: omarchy-material-wallpaper [OPTIONS] [IMAGE_PATH]
+
+Generate and apply a Material You (MD3) Omarchy theme from a wallpaper.
+
+Modes (pick one, default is interactive visual picker):
+  (no path)                 Open Omarchy's fullscreen visual wallpaper picker
+  <image-path>              Generate Material You theme from a specific image
+  --current                 Re-generate theme from the currently active wallpaper
+  --random                  Pick a random wallpaper and generate a theme from it
+
+Options:
+  -m, --mode <mode>         dark | light | smart  (default: dark)
+  -t, --type <scheme>       tonal-spot | expressive | vibrant | fidelity |
+                            content | fruit-salad | rainbow | neutral |
+                            monochrome | smart    (default: tonal-spot)
+      --source-index <0-4>  Dominant color index extracted by matugen (default: 0)
+      --prefer <rule>       darkness | lightness | saturation | less-saturation | value
+      --contrast <-1..1>    Material contrast adjustment (default: 0)
+      --no-notify           Suppress desktop notification
+  -h, --help                Show this help
+
+Examples:
+  omarchy-material-wallpaper
+  omarchy-material-wallpaper --random
+  omarchy-material-wallpaper --current --mode light
+  omarchy-material-wallpaper ~/Pictures/Wallpapers/sunset.jpg --type expressive
+EOF
+}
+
+notify_user() {
+  local title="$1"
+  local body="$2"
+  [[ "$DO_NOTIFY" == true ]] || return 0
+
+  if command -v omarchy-notification-send >/dev/null 2>&1; then
+    omarchy-notification-send -t 3000 "$title" "$body" >/dev/null 2>&1 || true
+  elif command -v notify-send >/dev/null 2>&1; then
+    notify-send -t 3000 "$title" "$body" >/dev/null 2>&1 || true
+  fi
+}
+
+die() {
+  echo "omarchy-material-wallpaper: $*" >&2
+  notify_user "Material Wallpaper Error" "$*"
+  exit 1
+}
+
+normalize_scheme_type() {
+  local raw="$1"
+  raw="${raw#scheme-}"
+  case "$raw" in
+    tonal-spot|expressive|vibrant|fidelity|content|fruit-salad|rainbow|neutral|monochrome|smart)
+      printf 'scheme-%s\n' "$raw"
+      ;;
+    *)
+      die "Unsupported --type '$1'. Expected: tonal-spot, expressive, vibrant, fidelity, content, fruit-salad, rainbow, neutral, monochrome, or smart."
+      ;;
+  esac
+}
+
+collect_wallpaper_dirs() {
+  local -a dirs=()
+  local d
+
+  # User wallpapers first so personal collections appear prominently
+  if [[ -d "$HOME/Pictures/Wallpapers" ]]; then
+    dirs+=("$HOME/Pictures/Wallpapers")
+    while IFS= read -r -d '' d; do
+      dirs+=("$d")
+    done < <(find "$HOME/Pictures/Wallpapers" -mindepth 1 -maxdepth 2 -type d -print0 2>/dev/null | sort -z)
+  fi
+
+  if [[ -d "$HOME/.config/omarchy/backgrounds" ]]; then
+    dirs+=("$HOME/.config/omarchy/backgrounds")
+    while IFS= read -r -d '' d; do
+      [[ "$(basename "$d")" == "$THEME_SLUG" ]] && continue
+      dirs+=("$d")
+    done < <(find "$HOME/.config/omarchy/backgrounds" -mindepth 1 -maxdepth 2 -type d -print0 2>/dev/null | sort -z)
+  fi
+
+  # Stock Omarchy theme backgrounds
+  while IFS= read -r -d '' d; do
+    dirs+=("$d")
+  done < <(find /usr/share/omarchy/themes -mindepth 2 -maxdepth 2 -type d -name backgrounds -print0 2>/dev/null | sort -z)
+
+  # User custom theme backgrounds (excluding our own dynamic theme folder)
+  if [[ -d "$HOME/.config/omarchy/themes" ]]; then
+    while IFS= read -r -d '' d; do
+      [[ "$d" == "$THEME_BG_DIR" ]] && continue
+      dirs+=("$d")
+    done < <(find "$HOME/.config/omarchy/themes" -mindepth 2 -maxdepth 2 -type d -name backgrounds -print0 2>/dev/null | sort -z)
+  fi
+
+  printf '%s\0' "${dirs[@]}"
+}
+
+resolve_current_wallpaper() {
+  local current_theme=""
+  current_theme="$(cat "$CURRENT_THEME_NAME_FILE" 2>/dev/null || true)"
+
+  if [[ "$current_theme" == "$THEME_SLUG" && -f "$SOURCE_RECORD" ]]; then
+    local recorded
+    recorded="$(cat "$SOURCE_RECORD" 2>/dev/null || true)"
+    if [[ -n "$recorded" && -f "$recorded" ]]; then
+      printf '%s\n' "$recorded"
+      return 0
+    fi
+  fi
+
+  local resolved
+  resolved="$(readlink -f "$CURRENT_BG_LINK" 2>/dev/null || true)"
+  if [[ -n "$resolved" && -f "$resolved" ]]; then
+    printf '%s\n' "$resolved"
+    return 0
+  fi
+
+  return 1
+}
+
+pick_visual_wallpaper() {
+  local -a dirs=()
+  mapfile -d '' -t dirs < <(collect_wallpaper_dirs)
+  (( ${#dirs[@]} > 0 )) || die "No wallpaper directories found."
+
+  local selected_hint=""
+  selected_hint="$(resolve_current_wallpaper 2>/dev/null || true)"
+
+  local -a picker_args=(--show-labels --filterable --lazy-thumbnails)
+  if [[ -n "$selected_hint" && -f "$selected_hint" ]]; then
+    picker_args+=(--selected "$selected_hint")
+  fi
+
+  local picked=""
+  picked="$(omarchy-menu-images "${picker_args[@]}" "${dirs[@]}")" || return 1
+  [[ -n "$picked" ]] || return 1
+  printf '%s\n' "$picked"
+}
+
+pick_random_wallpaper() {
+  local -a dirs=()
+  mapfile -d '' -t dirs < <(collect_wallpaper_dirs)
+  (( ${#dirs[@]} > 0 )) || die "No wallpaper directories found."
+
+  local current_wp=""
+  current_wp="$(resolve_current_wallpaper 2>/dev/null || true)"
+  local current_real=""
+  [[ -n "$current_wp" ]] && current_real="$(realpath "$current_wp" 2>/dev/null || true)"
+
+  local -a candidates=()
+  local -a filtered=()
+  local img real_img
+
+  while IFS= read -r -d '' img; do
+    candidates+=("$img")
+    real_img="$(realpath "$img" 2>/dev/null || echo "$img")"
+    if [[ -z "$current_real" || "$real_img" != "$current_real" ]]; then
+      filtered+=("$img")
+    fi
+  done < <(
+    find -L "${dirs[@]}" -maxdepth 1 -type f \
+      \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.bmp' \) \
+      -print0 2>/dev/null
+  )
+
+  if (( ${#filtered[@]} > 0 )); then
+    printf '%s\n' "${filtered[RANDOM % ${#filtered[@]}]}"
+  elif (( ${#candidates[@]} > 0 )); then
+    printf '%s\n' "${candidates[RANDOM % ${#candidates[@]}]}"
+  else
+    die "No wallpaper images found in collection."
+  fi
+}
+
+is_video_file() {
+  [[ "${1,,}" =~ \.(mp4|m4v|mov|webm|mkv|avi)$ ]]
+}
+
+# Parse CLI arguments
+while (( $# > 0 )); do
+  case "$1" in
+    -m|--mode)
+      (( $# >= 2 )) || die "Missing argument for $1"
+      case "$2" in
+        dark|light|smart) MODE="$2" ;;
+        *) die "Unsupported --mode '$2'. Expected: dark, light, or smart." ;;
+      esac
+      shift 2
+      ;;
+    -t|--type)
+      (( $# >= 2 )) || die "Missing argument for $1"
+      SCHEME_TYPE="$2"
+      shift 2
+      ;;
+    --source-index)
+      (( $# >= 2 )) || die "Missing argument for $1"
+      SOURCE_INDEX="$2"
+      shift 2
+      ;;
+    --prefer)
+      (( $# >= 2 )) || die "Missing argument for $1"
+      PREFER="$2"
+      shift 2
+      ;;
+    --contrast)
+      (( $# >= 2 )) || die "Missing argument for $1"
+      CONTRAST="$2"
+      shift 2
+      ;;
+    --current)
+      ACTION="current"
+      shift
+      ;;
+    --random)
+      ACTION="random"
+      shift
+      ;;
+    --no-notify)
+      DO_NOTIFY=false
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      if (( $# > 0 )); then
+        IMAGE_ARG="$1"
+        ACTION="file"
+      fi
+      break
+      ;;
+    -*)
+      die "Unknown option: $1 (try --help)"
+      ;;
+    *)
+      if [[ -z "$IMAGE_ARG" ]]; then
+        IMAGE_ARG="$1"
+        ACTION="file"
+      else
+        die "Unexpected extra argument: $1"
+      fi
+      shift
+      ;;
+  esac
+done
+
+[[ -n "$MATUGEN_BIN" && -x "$MATUGEN_BIN" ]] || die "matugen binary not found (expected at $HOME/.local/bin/matugen)."
+SCHEME_FLAG="$(normalize_scheme_type "$SCHEME_TYPE")"
+
+# Resolve target wallpaper
+TARGET_WALLPAPER=""
+case "$ACTION" in
+  file)
+    [[ -f "$IMAGE_ARG" ]] || die "Image not found: $IMAGE_ARG"
+    TARGET_WALLPAPER="$(realpath "$IMAGE_ARG")"
+    ;;
+  current)
+    TARGET_WALLPAPER="$(resolve_current_wallpaper)" || die "Could not determine current wallpaper."
+    ;;
+  random)
+    TARGET_WALLPAPER="$(pick_random_wallpaper)"
+    ;;
+  "")
+    if ! TARGET_WALLPAPER="$(pick_visual_wallpaper)"; then
+      # User pressed Esc / cancelled picker
+      exit 0
+    fi
+    TARGET_WALLPAPER="$(realpath "$TARGET_WALLPAPER")"
+    ;;
+esac
+
+[[ -f "$TARGET_WALLPAPER" ]] || die "Resolved wallpaper does not exist: $TARGET_WALLPAPER"
+
+# If the selected file is a video, grab a frame for matugen analysis
+ANALYSIS_IMAGE="$TARGET_WALLPAPER"
+TEMP_FRAME=""
+JSON_TMP=""
+WP_STAGE_TMP=""
+cleanup() {
+  [[ -n "$TEMP_FRAME" && -f "$TEMP_FRAME" ]] && rm -f "$TEMP_FRAME"
+  [[ -n "$JSON_TMP" && -f "$JSON_TMP" ]] && rm -f "$JSON_TMP"
+  [[ -n "$WP_STAGE_TMP" && -f "$WP_STAGE_TMP" ]] && rm -f "$WP_STAGE_TMP"
+}
+trap cleanup EXIT
+
+if is_video_file "$TARGET_WALLPAPER"; then
+  if command -v ffmpegthumbnailer >/dev/null 2>&1; then
+    TEMP_FRAME="$(mktemp --suffix=.png)"
+    ffmpegthumbnailer -i "$TARGET_WALLPAPER" -o "$TEMP_FRAME" -s 1024 -q 8 >/dev/null 2>&1 \
+      || die "Failed to extract frame from video wallpaper: $TARGET_WALLPAPER"
+    ANALYSIS_IMAGE="$TEMP_FRAME"
+  else
+    die "Video wallpaper selected, but ffmpegthumbnailer is not available to extract a frame."
+  fi
+fi
+
+# Run matugen to extract Material Design 3 hex palette
+MATUGEN_ARGS=(
+  image "$ANALYSIS_IMAGE"
+  --dry-run
+  --json hex
+  --mode "$MODE"
+  --type "$SCHEME_FLAG"
+  --fallback-color "#89b4fa"
+)
+if [[ -n "$PREFER" ]]; then
+  MATUGEN_ARGS+=(--prefer "$PREFER")
+else
+  MATUGEN_ARGS+=(--source-color-index "$SOURCE_INDEX")
+fi
+if [[ -n "$CONTRAST" ]]; then
+  MATUGEN_ARGS+=(--contrast "$CONTRAST")
+fi
+
+JSON_TMP="$(mktemp --suffix=.json)"
+"$MATUGEN_BIN" "${MATUGEN_ARGS[@]}" >"$JSON_TMP" \
+  || die "matugen failed on $TARGET_WALLPAPER"
+
+# Prepare theme directory and copy wallpaper BEFORE theme-set swaps current/theme
+mkdir -p "$THEME_BG_DIR"
+WP_BASENAME="$(basename "$TARGET_WALLPAPER")"
+WP_STAGE_TMP="$(mktemp "$THEME_DIR/.wp-tmp.XXXXXX")"
+cp -fL "$TARGET_WALLPAPER" "$WP_STAGE_TMP"
+
+# Generate colors.toml and icons.theme using Python 3 (stdlib only)
+SUMMARY_LINE="$(
+  python3 - "$THEME_DIR" "$TARGET_WALLPAPER" "$SCHEME_FLAG" "$MODE" "$JSON_TMP" <<'PYEOF'
+import colorsys
+import json
+import os
+import sys
+
+theme_dir = sys.argv[1]
+wp_path = sys.argv[2]
+scheme_flag = sys.argv[3]
+requested_mode = sys.argv[4]
+json_path = sys.argv[5]
+
+with open(json_path, "r", encoding="utf-8") as jf:
+    data = json.load(jf)
+resolved_mode = data.get("mode", requested_mode)
+if resolved_mode not in ("dark", "light"):
+    resolved_mode = "dark" if data.get("is_dark_mode", True) else "light"
+
+raw_colors = data.get("colors", {})
+
+def get_c(name, fallback="#89b4fa"):
+    entry = raw_colors.get(name)
+    if isinstance(entry, dict):
+        sub = entry.get("default") or entry.get(resolved_mode)
+        if isinstance(sub, dict) and "color" in sub:
+            return sub["color"].lower()
+        if isinstance(sub, str):
+            return sub.lower()
+        if "color" in entry:
+            return entry["color"].lower()
+    elif isinstance(entry, str):
+        return entry.lower()
+    return fallback.lower()
+
+def hex_to_rgb01(h):
+    h = h.lstrip("#")
+    return tuple(int(h[i:i+2], 16) / 255.0 for i in (0, 2, 4))
+
+def rgb01_to_hex(rgb):
+    return "#{:02x}{:02x}{:02x}".format(
+        max(0, min(255, int(round(rgb[0] * 255)))),
+        max(0, min(255, int(round(rgb[1] * 255)))),
+        max(0, min(255, int(round(rgb[2] * 255)))),
+    )
+
+def mix_hex(c1, c2, t):
+    r1, g1, b1 = hex_to_rgb01(c1)
+    r2, g2, b2 = hex_to_rgb01(c2)
+    return rgb01_to_hex((
+        r1 * (1.0 - t) + r2 * t,
+        g1 * (1.0 - t) + g2 * t,
+        b1 * (1.0 - t) + b2 * t,
+    ))
+
+def rel_luminance(h):
+    def lin(c):
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = hex_to_rgb01(h)
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+
+def contrast_ratio(c1, c2):
+    l1 = rel_luminance(c1)
+    l2 = rel_luminance(c2)
+    hi, lo = max(l1, l2), min(l1, l2)
+    return (hi + 0.05) / (lo + 0.05)
+
+def harmonize_hue(base_hex, target_hex, factor=0.18, max_deg=14.0):
+    br, bg, bb = hex_to_rgb01(base_hex)
+    tr, tg, tb = hex_to_rgb01(target_hex)
+    bh, bl, bs = colorsys.rgb_to_hls(br, bg, bb)
+    th, tl, ts = colorsys.rgb_to_hls(tr, tg, tb)
+    if ts < 0.08:
+        return base_hex
+    # Shortest angular distance in degrees
+    diff = ((th - bh) * 360.0 + 180.0) % 360.0 - 180.0
+    shift = max(-max_deg, min(max_deg, diff * factor))
+    new_h = (bh + shift / 360.0) % 1.0
+    return rgb01_to_hex(colorsys.hls_to_rgb(new_h, bl, bs))
+
+def ensure_contrast(fg_hex, bg_hex, min_ratio, is_dark):
+    if contrast_ratio(fg_hex, bg_hex) >= min_ratio:
+        return fg_hex
+    r, g, b = hex_to_rgb01(fg_hex)
+    h, l, s = colorsys.rgb_to_hls(r, g, b)
+    step = 0.015 if is_dark else -0.015
+    for _ in range(60):
+        l = max(0.05, min(0.95, l + step))
+        cand = rgb01_to_hex(colorsys.hls_to_rgb(h, l, s))
+        if contrast_ratio(cand, bg_hex) >= min_ratio:
+            return cand
+    return rgb01_to_hex(colorsys.hls_to_rgb(h, l, s))
+
+def brighten(c_hex, is_dark, dl=0.07, ds=0.08):
+    r, g, b = hex_to_rgb01(c_hex)
+    h, l, s = colorsys.rgb_to_hls(r, g, b)
+    if is_dark:
+        l = min(0.92, l + dl)
+    else:
+        l = max(0.18, l - dl)
+    s = min(0.96, s + ds)
+    return rgb01_to_hex(colorsys.hls_to_rgb(h, l, s))
+
+is_dark = (resolved_mode == "dark")
+
+surface = get_c("surface", "#141218" if is_dark else "#fef7ff")
+surface_lowest = get_c("surface_container_lowest", "#0f0d13" if is_dark else "#ffffff")
+surface_low = get_c("surface_container_low", "#1d1b20" if is_dark else "#f8f2fa")
+surface_cont = get_c("surface_container", "#211f24" if is_dark else "#f2ecf4")
+surface_high = get_c("surface_container_high", "#2b292f" if is_dark else "#ece6ee")
+surface_highest = get_c("surface_container_highest", "#36343a" if is_dark else "#e6e0e9")
+on_surface = get_c("on_surface", "#e6e0e9" if is_dark else "#1d1b20")
+on_surface_variant = get_c("on_surface_variant", "#cac4cf" if is_dark else "#49454e")
+outline = get_c("outline", "#948f99" if is_dark else "#7a757f")
+outline_variant = get_c("outline_variant", "#49454e" if is_dark else "#cac4cf")
+
+primary = get_c("primary", "#d0bcfe" if is_dark else "#66558e")
+primary_container = get_c("primary_container", "#4f378b" if is_dark else "#eaddff")
+on_primary_container = get_c("on_primary_container", "#eaddff" if is_dark else "#21005d")
+secondary = get_c("secondary", "#ccc2dc" if is_dark else "#625b70")
+tertiary = get_c("tertiary", "#f0b8c7" if is_dark else "#7e525f")
+error = get_c("error", "#ffb4ab" if is_dark else "#ba1a1a")
+source_color = get_c("source_color", primary)
+
+# Surface hierarchy
+background = surface
+if is_dark:
+    dark_background = surface_lowest
+    darker_background = mix_hex(surface_lowest, "#000000", 0.25)
+    lighter_background = surface_high
+    bright_foreground = mix_hex(on_surface, "#ffffff", 0.28)
+else:
+    dark_background = surface_cont
+    darker_background = surface_high
+    lighter_background = surface_lowest
+    bright_foreground = mix_hex(on_surface, "#000000", 0.25)
+
+foreground = on_surface
+dark_foreground = outline
+light_foreground = on_surface_variant
+muted = ensure_contrast(outline, background, 3.6 if is_dark else 3.2, is_dark)
+
+# Accent & selection
+accent = ensure_contrast(primary, background, 4.5, is_dark)
+selection = primary_container
+selection_background = primary_container
+selection_foreground = ensure_contrast(on_primary_container, selection_background, 4.5, is_dark)
+
+# Harmonized semantic terminal palette
+harmony_seed = primary if colorsys.rgb_to_hls(*hex_to_rgb01(primary))[2] >= 0.15 else source_color
+
+if is_dark:
+    base_ansi = {
+        "red":     "#f38ba8",
+        "orange":  "#fab387",
+        "yellow":  "#f9e2af",
+        "green":   "#a6e3a1",
+        "cyan":    "#94e2d5",
+        "blue":    "#89b4fa",
+        "magenta": "#cba6f7",
+        "brown":   "#a88272",
+    }
+    min_c = 5.5
+    min_brown = 3.8
+else:
+    base_ansi = {
+        "red":     "#d20f39",
+        "orange":  "#d8571a",
+        "yellow":  "#a86a00",
+        "green":   "#2e8540",
+        "cyan":    "#0f7f8c",
+        "blue":    "#1e66f5",
+        "magenta": "#8839ef",
+        "brown":   "#744f3c",
+    }
+    min_c = 4.6
+    min_brown = 3.6
+
+ansi = {}
+for k, base in base_ansi.items():
+    if k == "red":
+        # Blend M3 error gently with base red so errors match MD3 while staying clearly red
+        c = mix_hex(base, error, 0.35)
+        c = harmonize_hue(c, harmony_seed, factor=0.10, max_deg=8.0)
+    else:
+        c = harmonize_hue(base, harmony_seed, factor=0.18, max_deg=14.0)
+    target_ratio = min_brown if k == "brown" else min_c
+    ansi[k] = ensure_contrast(c, background, target_ratio, is_dark)
+
+bright = {}
+for k in ("red", "yellow", "green", "cyan", "blue", "magenta"):
+    bc = brighten(ansi[k], is_dark, dl=0.07, ds=0.08)
+    bright[k] = ensure_contrast(bc, background, 6.2 if is_dark else 5.0, is_dark)
+
+# Two-tone Material You Hyprland & Shell active border gradient (primary -> tertiary)
+p_strip = accent.lstrip("#")
+t_strip = ensure_contrast(tertiary, background, 4.0, is_dark).lstrip("#")
+ov_strip = outline_variant.lstrip("#")
+hypr_active = f"rgba({p_strip}ee) rgba({t_strip}ee) 45deg"
+hypr_inactive = f"rgba({ov_strip}99)"
+
+colors_toml = f"""# Generated by omarchy-material-wallpaper (matugen MD3)
+# Wallpaper: {os.path.basename(wp_path)}
+# Scheme: {scheme_flag} ({resolved_mode}) | Source: {source_color}
+
+mode = "{resolved_mode}"
+
+accent = "{accent}"
+cursor = "{bright_foreground}"
+selection = "{selection}"
+selection_background = "{selection_background}"
+selection_foreground = "{selection_foreground}"
+muted = "{muted}"
+
+background = "{background}"
+dark_background = "{dark_background}"
+darker_background = "{darker_background}"
+lighter_background = "{lighter_background}"
+
+foreground = "{foreground}"
+dark_foreground = "{dark_foreground}"
+light_foreground = "{light_foreground}"
+bright_foreground = "{bright_foreground}"
+
+hyprland_active_border = "{hypr_active}"
+hyprland_inactive_border = "{hypr_inactive}"
+
+red = "{ansi['red']}"
+yellow = "{ansi['yellow']}"
+orange = "{ansi['orange']}"
+green = "{ansi['green']}"
+cyan = "{ansi['cyan']}"
+blue = "{ansi['blue']}"
+magenta = "{ansi['magenta']}"
+brown = "{ansi['brown']}"
+
+bright_red = "{bright['red']}"
+bright_yellow = "{bright['yellow']}"
+bright_green = "{bright['green']}"
+bright_cyan = "{bright['cyan']}"
+bright_blue = "{bright['blue']}"
+bright_magenta = "{bright['magenta']}"
+"""
+
+with open(os.path.join(theme_dir, "colors.toml"), "w", encoding="utf-8") as f:
+    f.write(colors_toml)
+
+# Omarchy 4.6+ dropped Yaru and recolors the active Omarchy icon set
+# (Papercraft / Arcade / Original) directly from colors.toml via
+# `omarchy-theme-set-icons`. Remove any stale icons.theme left from 4.5.
+stale_icons_theme = os.path.join(theme_dir, "icons.theme")
+try:
+    os.remove(stale_icons_theme)
+except OSError:
+    pass
+
+icon_theme = "Omarchy Icon Set"
+try:
+    import subprocess
+    res = subprocess.run(
+        ["omarchy-icons-current"],
+        capture_output=True,
+        text=True,
+        timeout=2,
+        check=False,
+    )
+    if res.returncode == 0 and res.stdout.strip():
+        icon_theme = res.stdout.strip()
+except Exception:
+    pass
+
+print(f"{resolved_mode}|{accent}|{background}|{tertiary}|{icon_theme}")
+PYEOF
+)"
+
+# Atomically replace wallpaper in theme's backgrounds directory
+find "$THEME_BG_DIR" -mindepth 1 -maxdepth 1 -delete
+mv -f "$WP_STAGE_TMP" "$THEME_BG_DIR/$WP_BASENAME"
+printf '%s\n' "$TARGET_WALLPAPER" >"$SOURCE_RECORD"
+
+# Clear remembered background state so omarchy-theme-set always picks our fresh wallpaper
+rm -f "$THEME_BG_STATE"
+
+# Apply the theme live across Hyprland, Omarchy Shell, Foot, Neovim, btop, etc.
+omarchy theme set "$THEME_SLUG"
+
+IFS='|' read -r RES_MODE RES_ACCENT RES_BG RES_TERTIARY RES_ICONS <<<"$SUMMARY_LINE"
+PRETTY_NAME="${WP_BASENAME%.*}"
+notify_user \
+  "Material You Applied" \
+  "$PRETTY_NAME ($RES_MODE · ${SCHEME_FLAG#scheme-})\nAccent $RES_ACCENT · Surface $RES_BG"
+
+echo "Applied Material You theme '$THEME_SLUG' from: $TARGET_WALLPAPER"
+echo "  Mode: $RES_MODE | Scheme: ${SCHEME_FLAG#scheme-} | Icons: $RES_ICONS"
+echo "  Background: $RES_BG | Accent: $RES_ACCENT | Tertiary: $RES_TERTIARY"

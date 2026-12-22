@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "caelestia.dashboard",
+  "name": "Caelestia Top Drawer",
+  "version": "2.0.0",
+  "author": "Caelestia",
+  "description": "Bezel-merged Material 3 Top Drawer unifying Dashboard, Media & Audio, Tools, and Display",
+  "kinds": [
+    "overlay",
+    "bar-widget"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "overlay": "Dashboard.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Dashboard",
+    "description": "Opens the Caelestia Top Drawer",
+    "category": "System",
+    "defaultSection": "left",
+    "allowMultiple": false
+  }
+}

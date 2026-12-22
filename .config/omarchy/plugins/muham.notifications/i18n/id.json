@@ -1,0 +1,8 @@
+{
+  "warning.badge": "BATERAI LEMAH",
+  "warning.title": "Baterai tersisa %1%",
+  "warning.body": "Segera tancapkan adaptor daya.",
+  "critical.badge": "KRITIS · %1%",
+  "critical.title": "Baterai sangat kritis",
+  "critical.body": "Tancapkan adaptor daya sekarang!"
+}

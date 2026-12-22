@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "caelestia.frame",
+  "name": "Caelestia Screen Frame",
+  "version": "1.0.0",
+  "author": "Caelestia",
+  "description": "Subtle outer screen bezel with concave inner rounded corners that merges seamlessly with the bar.",
+  "kinds": [
+    "service"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "service": "Frame.qml"
+  }
+}
