@@ -262,7 +262,10 @@ Item {
     width: body.width
     height: body.height
     radius: Math.max(12, Style.cornerRadius)
-    color: Qt.tint(Commons.Color.bar.background, Util.alpha(Commons.Color.accent, 0.08))
+    // On glass, keep some fill so the cards of a collapsed stack stay apart.
+    color: card.scene && card.scene.barBackgroundMode === "glassy"
+      ? Util.alpha(Qt.tint(Commons.Color.bar.background, Util.alpha(Commons.Color.accent, 0.16)), 0.45)
+      : Qt.tint(Commons.Color.bar.background, Util.alpha(Commons.Color.accent, 0.08))
     borderSpec: Border.flat(Util.alpha(Commons.Color.foreground, 0.10), 1)
   }
 

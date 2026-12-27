@@ -61,9 +61,13 @@ Item {
   readonly property color accent: Commons.Color.accent
   readonly property color scrimColor: Util.alpha(isLightTheme ? "#000000" : Commons.Color.background, isLightTheme ? 0.28 : 0.50)
 
-  readonly property color shellSurface: Util.alpha(Commons.Color.menu.background, isLightTheme ? 0.96 : 0.95)
-  readonly property color cardSurface: Qt.tint(bgBase, Util.alpha(accent, isLightTheme ? 0.06 : 0.07))
-  readonly property color cardSurfaceHigh: Qt.tint(bgBase, Util.alpha(accent, isLightTheme ? 0.12 : 0.14))
+  readonly property color shellSurface: Util.alpha(Commons.Color.menu.background, barBackground === "glassy" ? 0.68 : (isLightTheme ? 0.96 : 0.95))
+  readonly property color cardSurface: barBackground === "glassy"
+    ? Util.alpha(accent, 0.10)
+    : Qt.tint(bgBase, Util.alpha(accent, isLightTheme ? 0.06 : 0.07))
+  readonly property color cardSurfaceHigh: barBackground === "glassy"
+    ? Util.alpha(accent, 0.18)
+    : Qt.tint(bgBase, Util.alpha(accent, isLightTheme ? 0.12 : 0.14))
   readonly property color accentSoft: Util.alpha(accent, isLightTheme ? 0.18 : 0.17)
   readonly property color accentSoftHover: Util.alpha(accent, isLightTheme ? 0.28 : 0.26)
   readonly property color outlineSubtle: Util.alpha(fgPrimary, isLightTheme ? 0.12 : 0.10)

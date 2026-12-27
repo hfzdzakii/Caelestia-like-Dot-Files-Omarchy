@@ -19,6 +19,7 @@ import "Security.js" as Security
 import "Layout.js" as Layout
 import "Markup.js" as Markup
 import "Delivery.js" as Delivery
+import "../caelestia.frame" as CaelestiaFrame
 
 Item {
   id: service
@@ -74,7 +75,10 @@ Item {
   readonly property int defaultBarSize: barVertical ? Style.bar.sizeVertical : Style.bar.sizeHorizontal
   readonly property var barConfig: shell && shell.barConfig ? shell.barConfig : ({})
   readonly property string barBackgroundMode: barConfig && barConfig.background ? String(barConfig.background) : "opaque"
-  readonly property bool isOpaqueBezel: barBackgroundMode !== "glassy" && barBackgroundMode !== "none" && barBackgroundMode !== "transparent"
+  // Opaque and glass surfaces can reach over the bezel without darkening it:
+  // the blur behind glass (hypr/glass.lua) replaces what is under it.
+  readonly property bool overlapsBezel: barBackgroundMode !== "none" && barBackgroundMode !== "transparent"
+  CaelestiaFrame.FrameLine { id: frameLine }
   readonly property int frameBezel: 7
   property bool frameEnabled: true
 
@@ -107,12 +111,12 @@ Item {
   readonly property color bezelFill: {
     var base = Commons.Color.bar.background
     if (service.barBackgroundMode === "glassy")
-      return Util.alpha(base, Math.min(base.a, 0.86))
+      return Util.alpha(base, Math.min(base.a, 0.68))
     if (service.barBackgroundMode === "none" || service.barBackgroundMode === "transparent")
       return Util.alpha(Commons.Color.background, 0.78)
     return base
   }
-  readonly property color bezelHairline: Util.alpha(Commons.Color.accent, 0.90)
+  readonly property color bezelHairline: frameLine.topRightColor
 
   function marginsFor(screenName) {
     var bt = Delivery.barThickness(barRef, screenName, defaultBarSize)
@@ -1867,8 +1871,8 @@ Item {
       anchors { top: true; bottom: true; right: true }
       implicitWidth: clipper.width + Style.space(4)
 
-      readonly property int topBridge: (surface.margins.top > 0 && service.isOpaqueBezel) ? 1 : 0
-      readonly property int rightBridge: (surface.margins.right > 0 && service.isOpaqueBezel) ? 1 : 0
+      readonly property real topBridge: service.overlapsBezel ? frameLine.overlap(surface.margins.top) : 0
+      readonly property real rightBridge: service.overlapsBezel ? frameLine.overlap(surface.margins.right) : 0
 
       mask: Region { item: (surface.showingNotifications && clipper.trayActive && clipper.trayH > 0) ? deckTrayMask : null }
 

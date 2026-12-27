@@ -6,6 +6,7 @@ import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import "../caelestia.frame" as CaelestiaFrame
 
 // Seamless Caelestia bezel-bevel chrome + hover-to-open/switch/dismiss
 // controller for every bar utility popup (KeyboardPanel & PopupCard).
@@ -48,18 +49,23 @@ Item {
 
   readonly property int frameBezel: chrome.frameEnabled ? 7 : 0
   readonly property bool isOpaqueBezel: barBackgroundMode !== "glassy" && barBackgroundMode !== "none" && barBackgroundMode !== "transparent"
-  readonly property int opaqueBridge: isOpaqueBezel ? 2 : 0
+  // Glass can reach over the bar and bezel too: the blur behind it
+  // (hypr/glass.lua) replaces what is under it.
+  readonly property bool overlapsBezel: isOpaqueBezel || barBackgroundMode === "glassy"
+  readonly property real barBridge: overlapsBezel && bar ? frameLine.overlap(bar.barSize) : 0
+  readonly property real bezelBridge: overlapsBezel ? frameLine.overlap(frameBezel) : 0
+  CaelestiaFrame.FrameLine { id: frameLine }
   readonly property string barPos: bar ? String(bar.position || "left") : "left"
 
   readonly property color bezelFill: {
     var base = Commons.Color.bar.background
     if (barBackgroundMode === "glassy")
-      return Util.alpha(base, Math.min(base.a, 0.86))
+      return Util.alpha(base, Math.min(base.a, 0.68))
     if (barBackgroundMode === "none" || barBackgroundMode === "transparent")
       return Util.alpha(Commons.Color.background, 0.78)
     return base
   }
-  readonly property color bezelHairline: Util.alpha(Commons.Color.accent, 0.90)
+  readonly property color bezelHairline: barPos === "right" ? frameLine.rightColor : barPos === "top" ? frameLine.topColor : frameLine.bottomColor
 
   // Active popout introspection references
   property var activeOwner: null
@@ -308,9 +314,10 @@ Item {
       function install() {
         if (!kp || !card) return
         holder = chrome.findContentHolder(kp, card)
-        bezelComponent.createObject(card.parent, { drv: drv })
+        var bezel = bezelComponent.createObject(card.parent, { drv: drv })
+        leftFillComponent.createObject(card.parent, { bezel: bezel })
 
-        card.color = Qt.binding(function() { return drv.backed ? chrome.bezelFill : "transparent" })
+        card.color = Qt.binding(function() { return drv.backed && chrome.barPos !== "left" ? chrome.bezelFill : "transparent" })
         card.radius = 18
         card.shown = 1
         card.opacity = Qt.binding(function() {
@@ -694,6 +701,29 @@ Item {
   // --------------------------------------------------- Seamless GPU Bevel Chrome
   // Drawn inside the panel's own window: card and outline land in the same
   // frame, where two windows drift a frame apart while moving.
+  // Left bar: card, ears and overlap in one piece, under the card's content.
+  // Separate pieces show their joints on glass.
+  Component {
+    id: leftFillComponent
+
+    Shape {
+      id: leftFill
+      property var bezel: null
+      anchors.fill: parent
+      z: -1
+      visible: chrome.barPos === "left" && !!bezel && bezel.visible
+      opacity: bezel ? bezel.cop : 0
+      antialiasing: true
+      preferredRendererType: Shape.CurveRenderer
+
+      ShapePath {
+        strokeWidth: -1
+        fillColor: chrome.bezelFill
+        PathSvg { path: leftFill.visible ? leftFill.bezel.leftBody() : "" }
+      }
+    }
+  }
+
   Component {
     id: bezelComponent
 
@@ -715,7 +745,7 @@ Item {
         readonly property real cop: onThisScreen ? Math.min(1, chrome.blobP * 4) : 0
         readonly property real cardR: Math.min(18, cw / 2, ch / 2)
         readonly property real earR: Math.min(18, cw / 2, ch / 2)
-        readonly property real b: chrome.opaqueBridge
+        readonly property real b: chrome.barBridge
 
         readonly property bool flushTop: cy <= chrome.frameBezel + 2
         readonly property bool flushBottom: (cy + ch) >= height - chrome.frameBezel - 2
@@ -724,250 +754,71 @@ Item {
 
         visible: onThisScreen && cop > 0.005 && cw > 0.5 && ch > 0.5
 
+        // Left bar: the visible edge of the card, ears included, as an SVG path
+        // pushed out by `o`. Flush with the bezel, the ear bends into that.
+        // `tail` runs its ends on along the frame, over where the fill stops.
+        function leftOutline(o, tail) {
+          var x0 = cx, y0 = cy, x1 = cx + cw, y1 = cy + ch
+          var ear = Math.max(0.01, earR - o), corner = cardR + o
+          function arc(r, sweep, x, y) { return "A" + r + " " + r + " 0 0 " + sweep + " " + x + " " + y }
+          function line(x, y) { return "L" + x + " " + y }
+          var top = flushTop
+            ? "M" + (x1 + earR + tail) + " " + (y0 + o) + line(x1 + earR, y0 + o) + arc(ear, 0, x1 + o, y0 + earR)
+            : "M" + (x0 + o) + " " + (y0 - earR - tail) + line(x0 + o, y0 - earR) + arc(ear, 0, x0 + earR, y0 - o)
+              + line(x1 - cardR, y0 - o) + arc(corner, 1, x1 + o, y0 + cardR)
+          return top + (flushBottom
+            ? line(x1 + o, y1 - earR) + arc(ear, 0, x1 + earR, y1 - o) + line(x1 + earR + tail, y1 - o)
+            : line(x1 + o, y1 - cardR) + arc(corner, 1, x1 - cardR, y1 + o)
+              + line(x0 + earR, y1 + o) + arc(ear, 0, x0 + o, y1 + earR) + line(x0 + o, y1 + earR + tail))
+        }
+
+        // The same edge closed over the bar and bezel.
+        function leftBody() {
+          var x0 = cx - b, x1 = cx + cw + earR, bz = chrome.bezelBridge
+          return leftOutline(0, 0)
+            + (flushBottom ? "L" + x1 + " " + (cy + ch + bz) + "L" + x0 + " " + (cy + ch + bz)
+                           : "L" + x0 + " " + (cy + ch + earR))
+            + (flushTop ? "L" + x0 + " " + (cy - bz) + "L" + x1 + " " + (cy - bz)
+                        : "L" + x0 + " " + (cy - earR)) + "Z"
+        }
+
         // ============================================================
         // LEFT BAR: Seamless Concave Bevels & Corner-Flush Support
         // ============================================================
-        Shape {
-          id: leftShape
-          anchors.fill: parent
-          visible: chrome.barPos === "left"
-          opacity: chromeWin.cop
-          antialiasing: true
-          preferredRendererType: Shape.CurveRenderer
+        // The bar lies over the outer half pixel of the frame's outline: cut the
+        // popout's at the same pixel, or the two meet with a step.
+        Item {
+          id: leftClip
+          x: chrome.bar ? Math.round(chrome.bar.barSize * frameLine.pixelScale) / frameLine.pixelScale : 0
+          width: parent.width - x
+          height: parent.height
+          clip: true
 
-          readonly property real cx: chromeWin.cx
-          readonly property real cy: chromeWin.cy
-          readonly property real cw: chromeWin.cw
-          readonly property real ch: chromeWin.ch
-          readonly property real cardR: chromeWin.cardR
-          readonly property real earR: chromeWin.earR
-          readonly property real b: chromeWin.b
-          readonly property bool fT: chromeWin.flushTop
-          readonly property bool fB: chromeWin.flushBottom
-          readonly property real eR: Math.max(0.01, earR - 0.5)
-          readonly property real bR: cardR + 0.5
-          readonly property bool showHair: earR > 0.5
+          Shape {
+            id: leftShape
+            x: -leftClip.x
+            width: chromeWin.width
+            height: chromeWin.height
+            visible: chrome.barPos === "left"
+            opacity: chromeWin.cop
+            antialiasing: true
+            preferredRendererType: Shape.CurveRenderer
 
-          // 1. Top-Left corner patch + concave ear (when not flush top)
-          ShapePath {
-            fillRule: ShapePath.WindingFill
-            strokeWidth: 0
-            strokeColor: "transparent"
-            fillColor: !leftShape.fT ? chrome.bezelFill : "transparent"
-
-            startX: leftShape.cx - leftShape.b
-            startY: leftShape.cy - leftShape.earR
-            PathLine { x: leftShape.cx; y: leftShape.cy - leftShape.earR }
-            PathArc {
-              x: leftShape.cx + leftShape.earR
-              y: leftShape.cy
-              radiusX: leftShape.earR
-              radiusY: leftShape.earR
-              direction: PathArc.Counterclockwise
+            ShapePath {
+              fillColor: "transparent"
+              strokeWidth: chromeWin.earR > 0.5 ? 2 : 0
+              strokeColor: frameLine.startColor
+              // The frame's own gradient, so the outline runs on into the frame.
+              strokeGradient: LinearGradient {
+                x1: chrome.bar ? chrome.bar.barSize : 0
+                y1: chrome.frameBezel
+                x2: chromeWin.width - chrome.frameBezel
+                y2: chromeWin.height - chrome.frameBezel
+                GradientStop { position: 0; color: frameLine.startColor }
+                GradientStop { position: 1; color: frameLine.endColor }
+              }
+              PathSvg { path: leftShape.visible ? chromeWin.leftOutline(0.5, 2) : "" }
             }
-            PathLine { x: leftShape.cx + leftShape.cardR; y: leftShape.cy }
-            PathArc {
-              x: leftShape.cx
-              y: leftShape.cy + leftShape.cardR
-              radiusX: leftShape.cardR
-              radiusY: leftShape.cardR
-              direction: PathArc.Counterclockwise
-            }
-            PathLine { x: leftShape.cx - leftShape.b; y: leftShape.cy + leftShape.cardR }
-            PathLine { x: leftShape.cx - leftShape.b; y: leftShape.cy - leftShape.earR }
-          }
-
-          // 1b. Flush-Top: solid top-left square wedge + top-right concave ear into top bezel
-          ShapePath {
-            fillRule: ShapePath.WindingFill
-            strokeWidth: 0
-            strokeColor: "transparent"
-            fillColor: leftShape.fT ? chrome.bezelFill : "transparent"
-
-            startX: leftShape.cx - leftShape.b
-            startY: leftShape.cy - leftShape.b
-            PathLine { x: leftShape.cx + leftShape.cardR; y: leftShape.cy - leftShape.b }
-            PathLine { x: leftShape.cx + leftShape.cardR; y: leftShape.cy }
-            PathArc {
-              x: leftShape.cx
-              y: leftShape.cy + leftShape.cardR
-              radiusX: leftShape.cardR
-              radiusY: leftShape.cardR
-              direction: PathArc.Counterclockwise
-            }
-            PathLine { x: leftShape.cx - leftShape.b; y: leftShape.cy + leftShape.cardR }
-            PathLine { x: leftShape.cx - leftShape.b; y: leftShape.cy - leftShape.b }
-
-            PathMove { x: leftShape.cx + leftShape.cw - leftShape.cardR; y: leftShape.cy - leftShape.b }
-            PathLine { x: leftShape.cx + leftShape.cw + leftShape.earR; y: leftShape.cy - leftShape.b }
-            PathLine { x: leftShape.cx + leftShape.cw + leftShape.earR; y: leftShape.cy }
-            PathArc {
-              x: leftShape.cx + leftShape.cw
-              y: leftShape.cy + leftShape.earR
-              radiusX: leftShape.earR
-              radiusY: leftShape.earR
-              direction: PathArc.Counterclockwise
-            }
-            PathLine { x: leftShape.cx + leftShape.cw; y: leftShape.cy + leftShape.cardR }
-            PathArc {
-              x: leftShape.cx + leftShape.cw - leftShape.cardR
-              y: leftShape.cy
-              radiusX: leftShape.cardR
-              radiusY: leftShape.cardR
-              direction: PathArc.Counterclockwise
-            }
-            PathLine { x: leftShape.cx + leftShape.cw - leftShape.cardR; y: leftShape.cy - leftShape.b }
-          }
-
-          // 1c. Opaque flush-top seal behind card corners & fractional-scale seam
-          ShapePath {
-            fillRule: ShapePath.WindingFill
-            strokeWidth: 0
-            strokeColor: "transparent"
-            fillColor: (chrome.isOpaqueBezel && leftShape.fT) ? chrome.bezelFill : "transparent"
-
-            startX: leftShape.cx - leftShape.b
-            startY: leftShape.cy - leftShape.b
-            PathLine { x: leftShape.cx + leftShape.cw; y: leftShape.cy - leftShape.b }
-            PathLine { x: leftShape.cx + leftShape.cw; y: leftShape.cy + leftShape.cardR + 1 }
-            PathLine { x: leftShape.cx - leftShape.b; y: leftShape.cy + leftShape.cardR + 1 }
-            PathLine { x: leftShape.cx - leftShape.b; y: leftShape.cy - leftShape.b }
-          }
-
-          // 2. Bottom-Left corner patch + concave ear (when not flush bottom)
-          ShapePath {
-            fillRule: ShapePath.WindingFill
-            strokeWidth: 0
-            strokeColor: "transparent"
-            fillColor: !leftShape.fB ? chrome.bezelFill : "transparent"
-
-            startX: leftShape.cx - leftShape.b
-            startY: leftShape.cy + leftShape.ch - leftShape.cardR
-            PathLine { x: leftShape.cx; y: leftShape.cy + leftShape.ch - leftShape.cardR }
-            PathArc {
-              x: leftShape.cx + leftShape.cardR
-              y: leftShape.cy + leftShape.ch
-              radiusX: leftShape.cardR
-              radiusY: leftShape.cardR
-              direction: PathArc.Counterclockwise
-            }
-            PathLine { x: leftShape.cx + leftShape.earR; y: leftShape.cy + leftShape.ch }
-            PathArc {
-              x: leftShape.cx
-              y: leftShape.cy + leftShape.ch + leftShape.earR
-              radiusX: leftShape.earR
-              radiusY: leftShape.earR
-              direction: PathArc.Counterclockwise
-            }
-            PathLine { x: leftShape.cx - leftShape.b; y: leftShape.cy + leftShape.ch + leftShape.earR }
-            PathLine { x: leftShape.cx - leftShape.b; y: leftShape.cy + leftShape.ch - leftShape.cardR }
-          }
-
-          // 2b. Flush-Bottom: solid bottom-left square wedge + bottom-right concave ear into bottom bezel
-          ShapePath {
-            fillRule: ShapePath.WindingFill
-            strokeWidth: 0
-            strokeColor: "transparent"
-            fillColor: leftShape.fB ? chrome.bezelFill : "transparent"
-
-            startX: leftShape.cx - leftShape.b
-            startY: leftShape.cy + leftShape.ch - leftShape.cardR
-            PathLine { x: leftShape.cx; y: leftShape.cy + leftShape.ch - leftShape.cardR }
-            PathArc {
-              x: leftShape.cx + leftShape.cardR
-              y: leftShape.cy + leftShape.ch
-              radiusX: leftShape.cardR
-              radiusY: leftShape.cardR
-              direction: PathArc.Counterclockwise
-            }
-            PathLine { x: leftShape.cx + leftShape.cardR; y: leftShape.cy + leftShape.ch + leftShape.b }
-            PathLine { x: leftShape.cx - leftShape.b; y: leftShape.cy + leftShape.ch + leftShape.b }
-            PathLine { x: leftShape.cx - leftShape.b; y: leftShape.cy + leftShape.ch - leftShape.cardR }
-
-            PathMove { x: leftShape.cx + leftShape.cw; y: leftShape.cy + leftShape.ch - leftShape.earR }
-            PathArc {
-              x: leftShape.cx + leftShape.cw + leftShape.earR
-              y: leftShape.cy + leftShape.ch
-              radiusX: leftShape.earR
-              radiusY: leftShape.earR
-              direction: PathArc.Counterclockwise
-            }
-            PathLine { x: leftShape.cx + leftShape.cw + leftShape.earR; y: leftShape.cy + leftShape.ch + leftShape.b }
-            PathLine { x: leftShape.cx + leftShape.cw - leftShape.cardR; y: leftShape.cy + leftShape.ch + leftShape.b }
-            PathLine { x: leftShape.cx + leftShape.cw - leftShape.cardR; y: leftShape.cy + leftShape.ch }
-            PathArc {
-              x: leftShape.cx + leftShape.cw
-              y: leftShape.cy + leftShape.ch - leftShape.cardR
-              radiusX: leftShape.cardR
-              radiusY: leftShape.cardR
-              direction: PathArc.Counterclockwise
-            }
-            PathLine { x: leftShape.cx + leftShape.cw; y: leftShape.cy + leftShape.ch - leftShape.earR }
-          }
-
-          // 2c. Opaque flush-bottom seal behind card corners & fractional-scale seam
-          ShapePath {
-            fillRule: ShapePath.WindingFill
-            strokeWidth: 0
-            strokeColor: "transparent"
-            fillColor: (chrome.isOpaqueBezel && leftShape.fB) ? chrome.bezelFill : "transparent"
-
-            startX: leftShape.cx - leftShape.b
-            startY: leftShape.cy + leftShape.ch - leftShape.cardR - 1
-            PathLine { x: leftShape.cx + leftShape.cw; y: leftShape.cy + leftShape.ch - leftShape.cardR - 1 }
-            PathLine { x: leftShape.cx + leftShape.cw; y: leftShape.cy + leftShape.ch + leftShape.b }
-            PathLine { x: leftShape.cx - leftShape.b; y: leftShape.cy + leftShape.ch + leftShape.b }
-            PathLine { x: leftShape.cx - leftShape.b; y: leftShape.cy + leftShape.ch - leftShape.cardR - 1 }
-          }
-
-          // 3. Hairlines (split per edge state so zero degenerate 0-radius arcs are emitted)
-          ShapePath {
-            fillColor: "transparent"
-            strokeColor: chrome.bezelHairline
-            strokeWidth: (leftShape.showHair && !leftShape.fT && !leftShape.fB) ? 2 : 0
-            startX: leftShape.cx + 0.5
-            startY: leftShape.cy - leftShape.earR
-            PathArc { x: leftShape.cx + leftShape.earR; y: leftShape.cy - 0.5; radiusX: leftShape.eR; radiusY: leftShape.eR; direction: PathArc.Counterclockwise }
-            PathLine { x: leftShape.cx + leftShape.cw - leftShape.cardR; y: leftShape.cy - 0.5 }
-            PathArc { x: leftShape.cx + leftShape.cw + 0.5; y: leftShape.cy + leftShape.cardR; radiusX: leftShape.bR; radiusY: leftShape.bR; direction: PathArc.Clockwise }
-            PathLine { x: leftShape.cx + leftShape.cw + 0.5; y: leftShape.cy + leftShape.ch - leftShape.cardR }
-            PathArc { x: leftShape.cx + leftShape.cw - leftShape.cardR; y: leftShape.cy + leftShape.ch + 0.5; radiusX: leftShape.bR; radiusY: leftShape.bR; direction: PathArc.Clockwise }
-            PathLine { x: leftShape.cx + leftShape.earR; y: leftShape.cy + leftShape.ch + 0.5 }
-            PathArc { x: leftShape.cx + 0.5; y: leftShape.cy + leftShape.ch + leftShape.earR; radiusX: leftShape.eR; radiusY: leftShape.eR; direction: PathArc.Counterclockwise }
-          }
-          ShapePath {
-            fillColor: "transparent"
-            strokeColor: chrome.bezelHairline
-            strokeWidth: (leftShape.showHair && leftShape.fT && !leftShape.fB) ? 2 : 0
-            startX: leftShape.cx + leftShape.cw + leftShape.earR
-            startY: leftShape.cy + 0.5
-            PathArc { x: leftShape.cx + leftShape.cw + 0.5; y: leftShape.cy + leftShape.earR; radiusX: leftShape.eR; radiusY: leftShape.eR; direction: PathArc.Counterclockwise }
-            PathLine { x: leftShape.cx + leftShape.cw + 0.5; y: leftShape.cy + leftShape.ch - leftShape.cardR }
-            PathArc { x: leftShape.cx + leftShape.cw - leftShape.cardR; y: leftShape.cy + leftShape.ch + 0.5; radiusX: leftShape.bR; radiusY: leftShape.bR; direction: PathArc.Clockwise }
-            PathLine { x: leftShape.cx + leftShape.earR; y: leftShape.cy + leftShape.ch + 0.5 }
-            PathArc { x: leftShape.cx + 0.5; y: leftShape.cy + leftShape.ch + leftShape.earR; radiusX: leftShape.eR; radiusY: leftShape.eR; direction: PathArc.Counterclockwise }
-          }
-          ShapePath {
-            fillColor: "transparent"
-            strokeColor: chrome.bezelHairline
-            strokeWidth: (leftShape.showHair && !leftShape.fT && leftShape.fB) ? 2 : 0
-            startX: leftShape.cx + 0.5
-            startY: leftShape.cy - leftShape.earR
-            PathArc { x: leftShape.cx + leftShape.earR; y: leftShape.cy - 0.5; radiusX: leftShape.eR; radiusY: leftShape.eR; direction: PathArc.Counterclockwise }
-            PathLine { x: leftShape.cx + leftShape.cw - leftShape.cardR; y: leftShape.cy - 0.5 }
-            PathArc { x: leftShape.cx + leftShape.cw + 0.5; y: leftShape.cy + leftShape.cardR; radiusX: leftShape.bR; radiusY: leftShape.bR; direction: PathArc.Clockwise }
-            PathLine { x: leftShape.cx + leftShape.cw + 0.5; y: leftShape.cy + leftShape.ch - leftShape.earR }
-            PathArc { x: leftShape.cx + leftShape.cw + leftShape.earR; y: leftShape.cy + leftShape.ch - 0.5; radiusX: leftShape.eR; radiusY: leftShape.eR; direction: PathArc.Counterclockwise }
-          }
-          ShapePath {
-            fillColor: "transparent"
-            strokeColor: chrome.bezelHairline
-            strokeWidth: (leftShape.showHair && leftShape.fT && leftShape.fB) ? 2 : 0
-            startX: leftShape.cx + leftShape.cw + leftShape.earR
-            startY: leftShape.cy + 0.5
-            PathArc { x: leftShape.cx + leftShape.cw + 0.5; y: leftShape.cy + leftShape.earR; radiusX: leftShape.eR; radiusY: leftShape.eR; direction: PathArc.Counterclockwise }
-            PathLine { x: leftShape.cx + leftShape.cw + 0.5; y: leftShape.cy + leftShape.ch - leftShape.earR }
-            PathArc { x: leftShape.cx + leftShape.cw + leftShape.earR; y: leftShape.cy + leftShape.ch - 0.5; radiusX: leftShape.eR; radiusY: leftShape.eR; direction: PathArc.Counterclockwise }
           }
         }
 

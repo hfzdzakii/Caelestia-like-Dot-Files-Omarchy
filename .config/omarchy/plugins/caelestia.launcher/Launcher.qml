@@ -7,6 +7,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "Calc.js" as Calc
+import "../caelestia.frame" as CaelestiaFrame
 
 Item {
   id: root
@@ -52,8 +53,11 @@ Item {
   readonly property int rightReserve: (barPosition === "right") ? Style.bar.sizeVertical : (frameEnabled ? frameBezel : 0)
   readonly property int bottomBarThickness: (barPosition === "bottom") ? Style.bar.sizeHorizontal : 0
   readonly property int bottomEdgeInset: bottomBarThickness > 0 ? bottomBarThickness : (frameEnabled ? frameBezel : 0)
-  readonly property bool isOpaqueBezel: barBackgroundMode !== "glassy" && barBackgroundMode !== "none" && barBackgroundMode !== "transparent"
-  readonly property int bottomOpaqueBridge: (bottomEdgeInset > 0 && isOpaqueBezel) ? 1 : 0
+  // Opaque and glass surfaces can reach over the bezel without darkening it:
+  // the blur behind glass (hypr/glass.lua) replaces what is under it.
+  readonly property bool overlapsBezel: barBackgroundMode !== "none" && barBackgroundMode !== "transparent"
+  CaelestiaFrame.FrameLine { id: frameLine }
+  readonly property real bottomBridge: overlapsBezel ? frameLine.overlap(bottomEdgeInset) : 0
 
   function parseShellConfig(raw) {
     try {
@@ -101,15 +105,19 @@ Item {
   readonly property color bezelFill: {
     var base = Commons.Color.bar.background
     if (root.barBackgroundMode === "glassy")
-      return Util.alpha(base, Math.min(base.a, 0.86))
+      return Util.alpha(base, Math.min(base.a, 0.68))
     if (root.barBackgroundMode === "none" || root.barBackgroundMode === "transparent")
       return Util.alpha(Commons.Color.background, 0.78)
     return base
   }
-  readonly property color bezelHairline: Util.alpha(Commons.Color.accent, 0.90)
+  readonly property color bezelHairline: frameLine.bottomColor
 
-  readonly property color cardSurface: Qt.tint(bgBase, Util.alpha(accent, isLightTheme ? 0.07 : 0.08))
-  readonly property color cardSurfaceHigh: Qt.tint(bgBase, Util.alpha(accent, isLightTheme ? 0.13 : 0.14))
+  readonly property color cardSurface: root.barBackgroundMode === "glassy"
+    ? Util.alpha(accent, 0.10)
+    : Qt.tint(bgBase, Util.alpha(accent, isLightTheme ? 0.07 : 0.08))
+  readonly property color cardSurfaceHigh: root.barBackgroundMode === "glassy"
+    ? Util.alpha(accent, 0.18)
+    : Qt.tint(bgBase, Util.alpha(accent, isLightTheme ? 0.13 : 0.14))
   readonly property color accentSoft: Util.alpha(accent, isLightTheme ? 0.17 : 0.16)
   readonly property color accentSoftHover: Util.alpha(accent, isLightTheme ? 0.27 : 0.25)
   readonly property color outlineSubtle: Util.alpha(fgPrimary, isLightTheme ? 0.12 : 0.10)
@@ -598,9 +606,9 @@ Item {
       anchors.horizontalCenter: parent.horizontalCenter
       anchors.horizontalCenterOffset: Math.round((root.leftReserve - root.rightReserve) / 2)
       anchors.bottom: parent.bottom
-      anchors.bottomMargin: Math.max(0, root.bottomEdgeInset - root.bottomOpaqueBridge)
+      anchors.bottomMargin: Math.max(0, root.bottomEdgeInset - root.bottomBridge)
       width: totalW
-      height: yPad + bodyH + root.bottomOpaqueBridge
+      height: yPad + bodyH + root.bottomBridge
       clip: false
       visible: launcherDrawer.slideProgress > 0.001
 
@@ -638,11 +646,11 @@ Item {
           antialiasing: true
           preferredRendererType: Shape.CurveRenderer
 
-          readonly property real animBodyH: Math.max(0, launcherClip.height - launcherClip.yPad - root.bottomOpaqueBridge)
+          readonly property real animBodyH: Math.max(0, launcherClip.height - launcherClip.yPad - root.bottomBridge)
           readonly property real visH: Math.max(0, launcherDrawer.slideProgress * animBodyH)
-          readonly property real yEdge: launcherClip.height - root.bottomOpaqueBridge
+          readonly property real yEdge: launcherClip.height - root.bottomBridge
           readonly property real yTop: yEdge - visH
-          readonly property real yBottom: yEdge + root.bottomOpaqueBridge
+          readonly property real yBottom: yEdge + root.bottomBridge
           readonly property real xLeft: launcherClip.earR
           readonly property real xRight: launcherClip.earR + launcherClip.bodyW
 

@@ -122,9 +122,6 @@
       "id": "muham.idle"
     },
     {
-      "id": "caelestia.frame"
-    },
-    {
       "id": "muham.workspace-anim"
     },
     {
@@ -135,6 +132,9 @@
     },
     {
       "id": "muham.minimized"
+    },
+    {
+      "id": "caelestia.frame"
     }
   ],
   "version": 1

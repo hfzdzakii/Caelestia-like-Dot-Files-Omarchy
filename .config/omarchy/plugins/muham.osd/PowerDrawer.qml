@@ -207,7 +207,7 @@ Item {
       id: envelope
       anchors.right: parent.right
       anchors.verticalCenter: parent.verticalCenter
-      width: verticalClip.width + Math.max(0, pd.osd.rightEdgeInset - pd.osd.rightOpaqueBridge)
+      width: verticalClip.width + Math.max(0, pd.osd.rightEdgeInset - pd.osd.rightBridge)
       height: verticalClip.totalH
 
       HoverHandler { id: pointerSensor }
@@ -231,9 +231,9 @@ Item {
         readonly property real totalH: bodyH + earR * 2
 
         anchors.right: parent.right
-        anchors.rightMargin: Math.max(0, pd.osd.rightEdgeInset - pd.osd.rightOpaqueBridge)
+        anchors.rightMargin: Math.max(0, pd.osd.rightEdgeInset - pd.osd.rightBridge)
         anchors.verticalCenter: parent.verticalCenter
-        width: xPad + bodyW + pd.osd.rightOpaqueBridge
+        width: xPad + bodyW + pd.osd.rightBridge
         height: totalH
         clip: false
         visible: verticalDrawer.slideProgress > 0.001
@@ -264,7 +264,7 @@ Item {
             preferredRendererType: Shape.CurveRenderer
 
             readonly property real xEdge: verticalClip.xPad + verticalClip.bodyW
-            readonly property real xRight: xEdge + pd.osd.rightOpaqueBridge
+            readonly property real xRight: xEdge + pd.osd.rightBridge
             readonly property real visW: Math.max(0, verticalDrawer.slideProgress * verticalClip.bodyW)
             readonly property real xBody: xEdge - visW
             readonly property real yTop: verticalClip.earR

@@ -9,6 +9,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "DrawerHelpers.js" as Helpers
+import "../caelestia.frame" as CaelestiaFrame
 
 Item {
   id: root
@@ -101,8 +102,11 @@ Item {
   readonly property int rightReserve: (!barHidden && barPosition === "right") ? activeBarThickness : (frameEnabled ? frameBezel : 0)
   readonly property int topBarThickness: (!barHidden && barPosition === "top") ? activeBarThickness : 0
   readonly property int topEdgeInset: topBarThickness > 0 ? topBarThickness : (frameEnabled ? frameBezel : 0)
-  readonly property bool isOpaqueBezel: barBackgroundMode !== "glassy" && barBackgroundMode !== "none" && barBackgroundMode !== "transparent"
-  readonly property int topOpaqueBridge: (topEdgeInset > 0 && isOpaqueBezel) ? 1 : 0
+  // Opaque and glass surfaces can reach over the bezel without darkening it:
+  // the blur behind glass (hypr/glass.lua) replaces what is under it.
+  readonly property bool overlapsBezel: barBackgroundMode !== "none" && barBackgroundMode !== "transparent"
+  CaelestiaFrame.FrameLine { id: frameLine }
+  readonly property real topBridge: overlapsBezel ? frameLine.overlap(topEdgeInset) : 0
 
   function parseShellConfig(raw) {
     try {
@@ -161,15 +165,19 @@ Item {
   readonly property color bezelFill: {
     var base = Commons.Color.bar.background
     if (root.barBackgroundMode === "glassy")
-      return Util.alpha(base, Math.min(base.a, 0.86))
+      return Util.alpha(base, Math.min(base.a, 0.68))
     if (root.barBackgroundMode === "none" || root.barBackgroundMode === "transparent")
       return Util.alpha(Commons.Color.background, 0.78)
     return base
   }
-  readonly property color bezelHairline: Util.alpha(Commons.Color.accent, 0.90)
+  readonly property color bezelHairline: frameLine.topColor
 
-  readonly property color cardSurface: Qt.tint(bgBase, Util.alpha(accent, isLightTheme ? 0.06 : 0.07))
-  readonly property color cardSurfaceHigh: Qt.tint(bgBase, Util.alpha(accent, isLightTheme ? 0.12 : 0.13))
+  readonly property color cardSurface: root.barBackgroundMode === "glassy"
+    ? Util.alpha(accent, 0.10)
+    : Qt.tint(bgBase, Util.alpha(accent, isLightTheme ? 0.06 : 0.07))
+  readonly property color cardSurfaceHigh: root.barBackgroundMode === "glassy"
+    ? Util.alpha(accent, 0.18)
+    : Qt.tint(bgBase, Util.alpha(accent, isLightTheme ? 0.12 : 0.13))
   readonly property color accentSoft: Util.alpha(accent, isLightTheme ? 0.17 : 0.16)
   readonly property color accentSoftHover: Util.alpha(accent, isLightTheme ? 0.27 : 0.25)
   readonly property color urgentSoft: Util.alpha(urgent, isLightTheme ? 0.18 : 0.20)
@@ -956,9 +964,9 @@ Item {
       anchors.horizontalCenter: parent.horizontalCenter
       anchors.horizontalCenterOffset: Math.round((root.leftReserve - root.rightReserve) / 2)
       anchors.top: parent.top
-      anchors.topMargin: Math.max(0, root.topEdgeInset - root.topOpaqueBridge)
+      anchors.topMargin: Math.max(0, root.topEdgeInset - root.topBridge)
       width: totalW
-      height: root.topOpaqueBridge + bodyH + yPad
+      height: root.topBridge + bodyH + yPad
       clip: false
       visible: drawerBody.slideProgress > 0.001
 
@@ -994,7 +1002,7 @@ Item {
           preferredRendererType: Shape.CurveRenderer
 
           readonly property real yTop: 0
-          readonly property real yEdge: root.topOpaqueBridge
+          readonly property real yEdge: root.topBridge
           readonly property real visH: Math.max(0, drawerBody.slideProgress * drawerClip.bodyH)
           readonly property real yBottom: yEdge + visH
           readonly property real xLeft: drawerClip.earR

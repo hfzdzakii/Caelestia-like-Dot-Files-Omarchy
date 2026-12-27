@@ -24,6 +24,7 @@ require("hypr.autostart")
 
 -- Toggle config flags dynamically.
 require("default.hypr.toggles")
+require("hypr.glass") -- after the toggles: it builds on bar-glassy
 
 -- Add any other personal Hyprland configuration below.
 -- o.window("qemu", { workspace = "5" })

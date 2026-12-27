@@ -6,6 +6,7 @@ import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import "../caelestia.frame" as CaelestiaFrame
 
 // Drawer of minimized windows, docked to the bottom bezel. hypr/minimize.lua
 // moves windows to special:minimized; this shows what waits there and brings
@@ -39,11 +40,12 @@ Item {
   readonly property int rightReserve: barPosition === "right" && !barHidden ? Style.bar.sizeVertical : frameBezel
   readonly property int bottomInset: barPosition === "bottom" && !barHidden ? Style.bar.sizeHorizontal : frameBezel
   readonly property int centerOffset: Math.round((leftReserve - rightReserve) / 2)
-  readonly property int bridge: ["glassy", "none", "transparent"].indexOf(barBackgroundMode) < 0 ? 1 : 0
+  readonly property real bridge: ["none", "transparent"].indexOf(barBackgroundMode) < 0 ? frameLine.overlap(bottomInset) : 0
+  CaelestiaFrame.FrameLine { id: frameLine }
 
   readonly property color bezelFill: {
     var base = Commons.Color.bar.background
-    if (barBackgroundMode === "glassy") return Util.alpha(base, Math.min(base.a, 0.86))
+    if (barBackgroundMode === "glassy") return Util.alpha(base, Math.min(base.a, 0.68))
     if (bridge === 0) return Util.alpha(Commons.Color.background, 0.78)
     return base
   }
@@ -369,7 +371,7 @@ Item {
           bridge: root.bridge
           slideProgress: drawer.progress
           bezelColor: root.bezelFill
-          hairColor: Util.alpha(Commons.Color.accent, 0.90)
+          hairColor: frameLine.bottomColor
         }
 
         Item {

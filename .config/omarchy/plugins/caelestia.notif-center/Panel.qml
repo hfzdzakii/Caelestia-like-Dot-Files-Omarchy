@@ -44,8 +44,12 @@ Panel {
   readonly property color accent: Commons.Color.accent
   readonly property color urgent: Commons.Color.urgent
 
-  readonly property color cardSurface: Qt.tint(popupBg, Util.alpha(accent, isLightTheme ? 0.06 : 0.07))
-  readonly property color cardSurfaceHigh: Qt.tint(popupBg, Util.alpha(accent, isLightTheme ? 0.12 : 0.13))
+  readonly property color cardSurface: root.bar && root.bar.glassy
+    ? Util.alpha(accent, 0.10)
+    : Qt.tint(popupBg, Util.alpha(accent, isLightTheme ? 0.06 : 0.07))
+  readonly property color cardSurfaceHigh: root.bar && root.bar.glassy
+    ? Util.alpha(accent, 0.18)
+    : Qt.tint(popupBg, Util.alpha(accent, isLightTheme ? 0.12 : 0.13))
   readonly property color accentSoft: Util.alpha(accent, isLightTheme ? 0.18 : 0.17)
   readonly property color accentSoftHover: Util.alpha(accent, isLightTheme ? 0.28 : 0.26)
   readonly property color urgentSoft: Util.alpha(urgent, isLightTheme ? 0.16 : 0.19)

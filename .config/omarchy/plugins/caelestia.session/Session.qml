@@ -6,6 +6,7 @@ import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import "../caelestia.frame" as CaelestiaFrame
 
 // Right-edge bezel-merged power drawer (Lock, Hibernate, Reboot, Shutdown).
 // No cursor hotspot: opens only on bar button click, SUPER+ESCAPE, or >power.
@@ -81,8 +82,11 @@ Item {
   readonly property int frameBezel: 7
   readonly property int rightBarThickness: (barPosition === "right") ? Style.bar.sizeVertical : 0
   readonly property int rightEdgeInset: rightBarThickness > 0 ? rightBarThickness : (frameEnabled ? frameBezel : 0)
-  readonly property bool isOpaqueBezel: barBackgroundMode !== "glassy" && barBackgroundMode !== "none" && barBackgroundMode !== "transparent"
-  readonly property int rightOpaqueBridge: (rightEdgeInset > 0 && isOpaqueBezel) ? 1 : 0
+  // Opaque and glass surfaces can reach over the bezel without darkening it:
+  // the blur behind glass (hypr/glass.lua) replaces what is under it.
+  readonly property bool overlapsBezel: barBackgroundMode !== "none" && barBackgroundMode !== "transparent"
+  CaelestiaFrame.FrameLine { id: frameLine }
+  readonly property real rightBridge: overlapsBezel ? frameLine.overlap(rightEdgeInset) : 0
 
   function parseShellConfig(raw) {
     try {
@@ -124,12 +128,12 @@ Item {
   readonly property color bezelFill: {
     var base = Commons.Color.bar.background
     if (root.barBackgroundMode === "glassy")
-      return Util.alpha(base, Math.min(base.a, 0.86))
+      return Util.alpha(base, Math.min(base.a, 0.68))
     if (root.barBackgroundMode === "none" || root.barBackgroundMode === "transparent")
       return Util.alpha(Commons.Color.background, 0.72)
     return base
   }
-  readonly property color bezelHairline: Util.alpha(Commons.Color.accent, 0.90)
+  readonly property color bezelHairline: frameLine.rightColor
 
   function relativeLuminance(c) {
     if (!c) return 0
@@ -410,9 +414,9 @@ Item {
       readonly property real totalH: bodyH + earR * 2
 
       anchors.right: parent.right
-      anchors.rightMargin: Math.max(0, root.rightEdgeInset - root.rightOpaqueBridge)
+      anchors.rightMargin: Math.max(0, root.rightEdgeInset - root.rightBridge)
       anchors.verticalCenter: parent.verticalCenter
-      width: xPad + bodyW + root.rightOpaqueBridge
+      width: xPad + bodyW + root.rightBridge
       height: totalH
       clip: false
       visible: verticalDrawer.slideProgress > 0.001
@@ -443,7 +447,7 @@ Item {
           preferredRendererType: Shape.CurveRenderer
 
           readonly property real xEdge: verticalClip.xPad + verticalClip.bodyW
-          readonly property real xRight: xEdge + root.rightOpaqueBridge
+          readonly property real xRight: xEdge + root.rightBridge
           readonly property real visW: Math.max(0, verticalDrawer.slideProgress * verticalClip.bodyW)
           readonly property real xBody: xEdge - visW
           readonly property real yTop: verticalClip.earR

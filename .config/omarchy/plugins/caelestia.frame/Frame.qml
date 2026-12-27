@@ -23,49 +23,7 @@ Item {
   readonly property bool barHidden: !!(barState && barState.barHidden === true)
   readonly property string barBackgroundMode: barConfig && barConfig.background ? String(barConfig.background) : "opaque"
 
-  // Parse the wallpaper-derived gradient from the active theme's colors.toml
-  // (e.g. omarchy-material-wallpaper's hyprland_active_border) and fall back
-  // cleanly to Commons.Color.accent on solid themes.
-  property string rawBorderStart: ""
-  property string rawBorderEnd: ""
-
-  readonly property color borderStartColor: {
-    var c = rawBorderStart ? Qt.color(rawBorderStart) : Commons.Color.accent
-    return Util.alpha(c, 0.90)
-  }
-  readonly property color borderEndColor: {
-    var c = rawBorderEnd ? Qt.color(rawBorderEnd) : (rawBorderStart ? Qt.color(rawBorderStart) : Commons.Color.accent)
-    return Util.alpha(c, 0.90)
-  }
-
-  function parseThemeColors(raw) {
-    var text = String(raw || "")
-    var lineMatch = text.match(/^\s*hyprland_active_border\s*=\s*"([^"]+)"/m)
-    if (!lineMatch) {
-      root.rawBorderStart = ""
-      root.rawBorderEnd = ""
-      return
-    }
-    var expr = lineMatch[1]
-    var stops = []
-    var re = /rgba?\(\s*([0-9a-fA-F]{6,8})\s*\)|#([0-9a-fA-F]{6,8})/g
-    var m
-    while ((m = re.exec(expr)) !== null) {
-      var hex = (m[1] || m[2] || "").slice(0, 6)
-      if (hex.length === 6) stops.push("#" + hex)
-    }
-    root.rawBorderStart = stops.length > 0 ? stops[0] : ""
-    root.rawBorderEnd = stops.length > 1 ? stops[1] : root.rawBorderStart
-  }
-
-  FileView {
-    id: themeColorsFile
-    path: Quickshell.env("HOME") + "/.local/state/omarchy/current/theme/colors.toml"
-    watchChanges: true
-    printErrors: false
-    onLoaded: root.parseThemeColors(text())
-    onFileChanged: reload()
-  }
+  FrameLine { id: frameLine }
 
   function barThicknessFor(screenName) {
     if (root.barHidden) return 0
@@ -146,12 +104,14 @@ Item {
         readonly property int barThickness: root.barThicknessFor(screen ? screen.name : "")
         readonly property int bezel: 7
 
-        // Leave the bar's own strip unpainted so we never cover bar widgets or
-        // double-tint a glassy bar; the bezel and concave corners meet it flush.
-        readonly property real outerLeft: (!root.barHidden && root.barPosition === "left") ? barThickness : 0
-        readonly property real outerTop: (!root.barHidden && root.barPosition === "top") ? barThickness : 0
-        readonly property real outerRight: width - ((!root.barHidden && root.barPosition === "right") ? barThickness : 0)
-        readonly property real outerBottom: height - ((!root.barHidden && root.barPosition === "bottom") ? barThickness : 0)
+        // Leave the bar's own strip unpainted, except for the pixel or two that
+        // close the seam where a fractional scale puts its edge inside a pixel.
+        readonly property bool overlapsBar: root.barBackgroundMode !== "none" && root.barBackgroundMode !== "transparent"
+        readonly property real barSeam: overlapsBar ? frameLine.overlap(barThickness, monitor ? monitor.scale : 0) : 0
+        readonly property real outerLeft: (!root.barHidden && root.barPosition === "left") ? barThickness - barSeam : 0
+        readonly property real outerTop: (!root.barHidden && root.barPosition === "top") ? barThickness - barSeam : 0
+        readonly property real outerRight: width - ((!root.barHidden && root.barPosition === "right") ? barThickness - barSeam : 0)
+        readonly property real outerBottom: height - ((!root.barHidden && root.barPosition === "bottom") ? barThickness - barSeam : 0)
 
         readonly property real innerLeft: (!root.barHidden && root.barPosition === "left") ? barThickness : bezel
         readonly property real innerTop: (!root.barHidden && root.barPosition === "top") ? barThickness : bezel
@@ -165,7 +125,7 @@ Item {
         readonly property color bezelColor: {
           var base = Commons.Color.bar.background
           if (root.barBackgroundMode === "glassy")
-            return Util.alpha(base, Math.min(base.a, 0.86))
+            return Util.alpha(base, Math.min(base.a, 0.68))
           if (root.barBackgroundMode === "none" || root.barBackgroundMode === "transparent")
             return Util.alpha(Commons.Color.background, 0.72)
           return base
@@ -263,7 +223,7 @@ Item {
 
                 GradientStop {
                   position: 0.0
-                  color: root.borderStartColor
+                  color: frameLine.startColor
                   Behavior on color {
                     ColorAnimation {
                       duration: Style.duration(280)
@@ -273,7 +233,7 @@ Item {
                 }
                 GradientStop {
                   position: 1.0
-                  color: root.borderEndColor
+                  color: frameLine.endColor
                   Behavior on color {
                     ColorAnimation {
                       duration: Style.duration(280)

@@ -7,6 +7,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "OsdModel.js" as OsdModel
+import "../caelestia.frame" as CaelestiaFrame
 
 Item {
   id: root
@@ -44,9 +45,12 @@ Item {
   readonly property int bottomBarThickness: (barPosition === "bottom") ? Style.bar.sizeHorizontal : 0
   readonly property int rightEdgeInset: rightBarThickness > 0 ? rightBarThickness : (frameEnabled ? frameBezel : 0)
   readonly property int bottomEdgeInset: bottomBarThickness > 0 ? bottomBarThickness : (frameEnabled ? frameBezel : 0)
-  readonly property bool isOpaqueBezel: barBackgroundMode !== "glassy" && barBackgroundMode !== "none" && barBackgroundMode !== "transparent"
-  readonly property int rightOpaqueBridge: (rightEdgeInset > 0 && isOpaqueBezel) ? 1 : 0
-  readonly property int bottomOpaqueBridge: (bottomEdgeInset > 0 && isOpaqueBezel) ? 1 : 0
+  // Opaque and glass surfaces can reach over the bezel without darkening it:
+  // the blur behind glass (hypr/glass.lua) replaces what is under it.
+  readonly property bool overlapsBezel: barBackgroundMode !== "none" && barBackgroundMode !== "transparent"
+  CaelestiaFrame.FrameLine { id: frameLine }
+  readonly property real rightBridge: overlapsBezel ? frameLine.overlap(rightEdgeInset) : 0
+  readonly property real bottomBridge: overlapsBezel ? frameLine.overlap(bottomEdgeInset) : 0
 
   function parseShellConfig(raw) {
     try {
@@ -120,14 +124,14 @@ Item {
   readonly property color bezelFill: {
     var base = Commons.Color.bar.background
     if (root.barBackgroundMode === "glassy")
-      return Util.alpha(base, Math.min(base.a, 0.86))
+      return Util.alpha(base, Math.min(base.a, 0.68))
     if (root.barBackgroundMode === "none" || root.barBackgroundMode === "transparent")
       return Util.alpha(Commons.Color.background, 0.72)
     return base
   }
   // Matches caelestia.frame's exact innerAccentColor so the 1px hairline flows
   // seamlessly around the concave bevels without breaks or double borders.
-  readonly property color bezelHairline: Util.alpha(Commons.Color.accent, 0.90)
+  readonly property color bezelHairline: frameLine.rightColor
 
   readonly property color trackFill: Util.alpha(
     root.mixColor(root.surfaceText, Commons.Color.accent, 0.20),
@@ -378,9 +382,9 @@ Item {
       readonly property real totalH: bodyH + earR * 2
 
       anchors.right: parent.right
-      anchors.rightMargin: Math.max(0, root.rightEdgeInset - root.rightOpaqueBridge)
+      anchors.rightMargin: Math.max(0, root.rightEdgeInset - root.rightBridge)
       anchors.verticalCenter: parent.verticalCenter
-      width: xPad + bodyW + root.rightOpaqueBridge
+      width: xPad + bodyW + root.rightBridge
       height: totalH
       clip: false
       visible: verticalDrawer.slideProgress > 0.001
@@ -410,7 +414,7 @@ Item {
           preferredRendererType: Shape.CurveRenderer
 
           readonly property real xEdge: verticalClip.xPad + verticalClip.bodyW
-          readonly property real xRight: xEdge + root.rightOpaqueBridge
+          readonly property real xRight: xEdge + root.rightBridge
           readonly property real visW: Math.max(0, verticalDrawer.slideProgress * verticalClip.bodyW)
           readonly property real xBody: xEdge - visW
           readonly property real yTop: verticalClip.earR
@@ -678,9 +682,9 @@ Item {
 
       anchors.horizontalCenter: parent.horizontalCenter
       anchors.bottom: parent.bottom
-      anchors.bottomMargin: Math.max(0, root.bottomEdgeInset - root.bottomOpaqueBridge)
+      anchors.bottomMargin: Math.max(0, root.bottomEdgeInset - root.bottomBridge)
       width: totalW
-      height: yPad + bodyH + root.bottomOpaqueBridge
+      height: yPad + bodyH + root.bottomBridge
       clip: false
       visible: horizontalDrawer.slideProgress > 0.001
 
@@ -721,7 +725,7 @@ Item {
           readonly property real visH: Math.max(0, horizontalDrawer.slideProgress * horizontalClip.bodyH)
           readonly property real yEdge: horizontalClip.yPad + horizontalClip.bodyH
           readonly property real yTop: yEdge - visH
-          readonly property real yBottom: yEdge + root.bottomOpaqueBridge
+          readonly property real yBottom: yEdge + root.bottomBridge
           readonly property real xLeft: horizontalClip.earR
           readonly property real xRight: horizontalClip.earR + animBodyW
 
@@ -803,7 +807,7 @@ Item {
           ShapePath {
             id: horizontalHairlinePath
             fillColor: "transparent"
-            strokeColor: root.bezelHairline
+            strokeColor: frameLine.bottomColor
             strokeWidth: horizontalShape.visH > 0.5 ? 2 : 0
 
             Behavior on strokeColor {
