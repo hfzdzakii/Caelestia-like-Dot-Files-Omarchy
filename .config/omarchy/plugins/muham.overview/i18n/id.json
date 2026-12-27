@@ -8,6 +8,7 @@
   "emptyWorkspace": "Tidak ada jendela terbuka di workspace ini",
   "emptyFilter": "Tidak ada jendela cocok dengan \"%1\"",
   "filterLabel": "Filter: %1",
+  "minimized": "Diminimalkan",
   "closeWindowTooltip": "Tutup jendela",
   "hintFocus": "Klik / Enter: Fokus",
   "hintAll": "Tab: Semua / Saat Ini",

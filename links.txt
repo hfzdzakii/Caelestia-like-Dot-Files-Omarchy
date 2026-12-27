@@ -33,6 +33,7 @@
 .config/omarchy/plugins/muham.deck
 .config/omarchy/plugins/muham.idle
 .config/omarchy/plugins/muham.lock
+.config/omarchy/plugins/muham.minimized
 .config/omarchy/plugins/muham.notifications
 .config/omarchy/plugins/muham.osd
 .config/omarchy/plugins/muham.overview

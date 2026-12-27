@@ -1,10 +1,10 @@
 [font]
-base-size = 9
+base-size = 10
 
 [bar]
 scale-with-font = false
-size-vertical = 40
-size-horizontal = 30
+size-vertical = 34
+size-horizontal = 26
 icon-slot = 22
 icon-canvas = 12
 icon-font = 11

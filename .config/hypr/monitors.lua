@@ -16,7 +16,7 @@
 -- omarchy_monitor_panel_settings = false
 
 -- Scale every monitor without a choice of its own (Omarchy picks "auto").
--- hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1.6 })
+-- hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1.25 })
 
 -- GTK and XWayland scale, a whole number (Omarchy sets 2 until a scale is
 -- chosen in the panel, then follows the lowest monitor scale).
@@ -37,5 +37,5 @@
 -- hl.config({ misc = { vrr = 2 } })
 
 -- Kept from your earlier monitors.lua, which is saved as monitors.lua.bak.1796550970.
-hl.monitor({ output = "eDP-1", mode = "preferred", position = "auto", scale = 1.6 })
+hl.monitor({ output = "eDP-1", mode = "preferred", position = "auto", scale = 1.25 })
 

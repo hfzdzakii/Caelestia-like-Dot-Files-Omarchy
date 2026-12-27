@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "muham.minimized",
+  "name": "Minimized Windows",
+  "version": "1.0.0",
+  "author": "muham",
+  "description": "Bottom-docked bezel drawer holding the windows minimized with SUPER + M",
+  "kinds": [
+    "overlay"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "overlay": "Drawer.qml"
+  }
+}

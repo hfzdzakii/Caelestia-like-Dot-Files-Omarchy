@@ -30,6 +30,30 @@
 -- so the window got clipped. Use a size that fits.
 o.rebind("SUPER + O", "Pop window out (float & pin)", "omarchy-hyprland-window-pop 960 540")
 
+-- Floating keeps the tiled size by default, which is nearly the whole screen for
+-- a lone window. Start at 60% of the monitor, centered, instead.
+o.rebind("SUPER + T", "Toggle window floating/tiling", function()
+  local win = hl.get_active_window()
+  if not win or not win.address then return end
+  local target = "address:" .. win.address
+  if win.floating then
+    hl.dispatch(hl.dsp.window.float({ action = "off", window = target }))
+    return
+  end
+
+  -- A full-width or fullscreen window would ignore the new size.
+  if (win.fullscreen or 0) ~= 0 then
+    hl.dispatch(hl.dsp.window.fullscreen_state({ internal = 0, client = 0, window = target }))
+  end
+  hl.dispatch(hl.dsp.window.float({ action = "on", window = target }))
+  local mon = win.monitor or hl.get_active_monitor()
+  if not mon then return end
+  local w, h = mon.width / mon.scale, mon.height / mon.scale
+  if (mon.transform or 0) % 2 == 1 then w, h = h, w end
+  hl.dispatch(hl.dsp.window.resize({ x = math.floor(w * 0.6), y = math.floor(h * 0.62), window = target }))
+  hl.dispatch(hl.dsp.window.center({ window = target }))
+end)
+
 -- Remove unwanted default bindings (also removes them from Super + K).
 hl.unbind("SUPER + SHIFT + code:201") -- Copilot -> Omarchy menu
 hl.unbind("SUPER + CTRL + T")         -- Theme menu
@@ -86,6 +110,9 @@ require("hypr.workspace-stack")
 
 -- MRU stack window switcher for ALT + TAB / ALT + SHIFT + TAB.
 require("hypr.window-stack")
+
+-- SUPER + M minimizes to the bottom drawer (muham.minimized), SUPER + CTRL + M opens it.
+require("hypr.minimize")
 
 -- Require pressing SUPER + Q twice within 2 seconds to close the active window,
 -- showing an OSD confirmation pill on the first press.

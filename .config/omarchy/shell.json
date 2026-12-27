@@ -1,6 +1,6 @@
 {
   "bar": {
-    "background": "opaque",
+    "background": "glassy",
     "id": "muham.bar",
     "layout": {
       "center": [
@@ -132,6 +132,9 @@
     },
     {
       "id": "muham.overview"
+    },
+    {
+      "id": "muham.minimized"
     }
   ],
   "version": 1

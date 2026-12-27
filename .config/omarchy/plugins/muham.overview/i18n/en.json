@@ -8,6 +8,7 @@
   "emptyWorkspace": "No open windows in this workspace",
   "emptyFilter": "No windows match \"%1\"",
   "filterLabel": "Filter: %1",
+  "minimized": "Minimized",
   "closeWindowTooltip": "Close window",
   "hintFocus": "Click / Enter: Focus",
   "hintAll": "Tab: All / Current",

@@ -76,7 +76,7 @@ end)
 -- Let self-animated shell drawers handle their own QML animations cleanly
 -- without Hyprland fading or clipping them with a second layer animation.
 hl.layer_rule({
-  match = { namespace = "^(caelestia-(launcher|dashboard|session|popout-chrome)|muham-deck(-stack)?|omarchy-osd(-(dual|power))?|omarchy-notifications|omarchy-keyboard-panel(-dismiss)?)$" },
+  match = { namespace = "^(caelestia-(launcher|dashboard|session|popout-chrome)|muham-deck(-stack)?|muham-minimized(-hotedge)?|omarchy-osd(-(dual|power))?|omarchy-notifications|omarchy-keyboard-panel(-dismiss)?)$" },
   no_anim = true,
   animation = "none",
 })

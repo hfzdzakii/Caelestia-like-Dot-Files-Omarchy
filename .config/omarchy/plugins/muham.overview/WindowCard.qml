@@ -15,6 +15,7 @@ Item {
   property bool activeWindow: false
   property bool liveCapture: false
   property bool showWorkspaceBadge: false
+  property string minimizedLabel: "Minimized"
   property string closeTooltip: "Close window"
   property bool armed: false
 
@@ -37,6 +38,8 @@ Item {
 
   readonly property string cls: String(windowData ? (windowData.cls || "") : "")
   readonly property string titleText: String(windowData ? (windowData.title || cls || "Window") : "Window")
+  readonly property bool minimized: !!(windowData && windowData.minimized)
+  readonly property bool badgeShown: minimized || (showWorkspaceBadge && wsId > 0)
   readonly property int wsId: windowData ? (windowData.workspaceId || 0) : 0
 
   readonly property string iconName: {
@@ -155,9 +158,9 @@ Item {
           }
         }
 
-        // Workspace badge (shown in All Workspaces mode)
+        // "Minimized", or the workspace in All Workspaces mode
         Rectangle {
-          visible: card.showWorkspaceBadge && card.wsId > 0
+          visible: card.badgeShown
           anchors.verticalCenter: parent.verticalCenter
           width: wsLabel.implicitWidth + Style.space(10)
           height: Style.font.caption + Style.space(6)
@@ -169,7 +172,7 @@ Item {
           PT {
             id: wsLabel
             anchors.centerIn: parent
-            text: "WS " + card.wsId
+            text: card.minimized ? "󰖰 " + card.minimizedLabel : "WS " + card.wsId
             color: Commons.Color.accent
             font.pixelSize: Math.max(9, Style.font.caption - 1)
             font.bold: true
@@ -178,7 +181,7 @@ Item {
 
         PT {
           id: titleLabel
-          width: Math.max(20, parent.width - Style.space(24) - (card.showWorkspaceBadge && card.wsId > 0 ? wsLabel.implicitWidth + Style.space(18) : 0))
+          width: Math.max(20, parent.width - Style.space(24) - (card.badgeShown ? wsLabel.implicitWidth + Style.space(18) : 0))
           anchors.verticalCenter: parent.verticalCenter
           text: card.titleText
           color: card.highlighted ? Commons.Color.menu.text : Util.alpha(Commons.Color.menu.text, 0.88)
@@ -259,6 +262,8 @@ Item {
         Item {
           id: previewContent
           anchors.fill: parent
+          opacity: card.minimized && !card.highlighted ? 0.6 : 1
+          Behavior on opacity { NumberAnimation { duration: Style.duration(110) } }
           layer.enabled: true
           layer.effect: MultiEffect {
             maskEnabled: true

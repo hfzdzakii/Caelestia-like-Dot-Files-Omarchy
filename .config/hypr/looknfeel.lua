@@ -116,3 +116,7 @@ hl.animation({ leaf = "workspaces", enabled = true, speed = 4.0, bezier = "mater
 
 -- Closing a maximized (Super+Alt+F) window keeps the mode: the next window takes its place maximized.
 hl.config({ misc = { exit_window_retains_fullscreen = true } })
+
+-- Smaller cursor (Omarchy default: 24).
+hl.env("XCURSOR_SIZE", "20")
+hl.env("HYPRCURSOR_SIZE", "20")

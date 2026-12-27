@@ -84,7 +84,8 @@ Item {
     return tl && tl.address ? String(tl.address) : ""
   }
 
-  // All normal mapped windows across workspaces
+  // All normal mapped windows across workspaces, then the ones minimized with
+  // Super+M (hypr/minimize.lua), which show on every workspace.
   readonly property var allWindows: {
     root.revision
     var list = Hyprland.toplevels ? Hyprland.toplevels.values : []
@@ -95,9 +96,10 @@ Item {
       if (!o || !o.at || !o.size) continue
       if (o.mapped === false || o.hidden === true) continue
       var ws = o.workspace
-      if (!ws || !(ws.id > 0)) continue
+      if (!ws) continue
       var wsName = String(ws.name || "")
-      if (wsName.indexOf("special:") === 0) continue
+      var minimized = wsName === "special:minimized"
+      if (!minimized && (!(ws.id > 0) || wsName.indexOf("special:") === 0)) continue
 
       out.push({
         toplevel: t,
@@ -106,7 +108,8 @@ Item {
         y: o.at[1],
         w: Math.max(1, o.size[0]),
         h: Math.max(1, o.size[1]),
-        workspaceId: ws.id,
+        minimized: minimized,
+        workspaceId: minimized ? 0 : ws.id,
         workspaceName: wsName || String(ws.id),
         floating: o.floating === true,
         cls: String(o.class || ""),
@@ -117,6 +120,7 @@ Item {
 
     // Sort by workspace, then most recently focused first
     out.sort(function(a, b) {
+      if (a.minimized !== b.minimized) return a.minimized ? 1 : -1
       if (a.workspaceId !== b.workspaceId) return a.workspaceId - b.workspaceId
       return a.focusRank - b.focusRank
     })
@@ -155,7 +159,7 @@ Item {
     var out = []
     for (var i = 0; i < allWindows.length; i++) {
       var w = allWindows[i]
-      if (!root.showAllWorkspaces && w.workspaceId !== root.viewingWorkspaceId) continue
+      if (!root.showAllWorkspaces && !w.minimized && w.workspaceId !== root.viewingWorkspaceId) continue
       if (q.length > 0) {
         var hay = (w.title + " " + w.cls).toLowerCase()
         if (hay.indexOf(q) === -1) continue
@@ -340,6 +344,10 @@ Item {
     root.pendingActivation = null
     if (!pending) return
     if (/^0x[0-9a-f]+$/i.test(pending.addr)) {
+      if (pending.minimized) {
+        Hyprland.dispatch('function() o.minimize.restore("' + pending.addr + '") end')
+        return
+      }
       var target = 'window = "address:' + pending.addr + '"'
       Hyprland.dispatch("hl.dsp.focus({ " + target + " })")
       Hyprland.dispatch('hl.dsp.window.alter_zorder({ mode = "top", ' + target + " })")
@@ -354,6 +362,7 @@ Item {
     if (addr && addr.indexOf("0x") !== 0) addr = "0x" + addr
     root.pendingActivation = {
       addr: addr,
+      minimized: winData.minimized === true,
       toplevel: winData.toplevel || null
     }
     // Drop the exclusive layer-shell surface before dispatching focus; Hyprland
@@ -811,6 +820,7 @@ Item {
                   activeWindow: modelData.address === root.activeWindowAddress
                   liveCapture: root.opened
                   showWorkspaceBadge: root.showAllWorkspaces
+                  minimizedLabel: strings.t("minimized")
                   closeTooltip: strings.t("closeWindowTooltip")
                   armed: modelData.address === root.armedAddress
 
