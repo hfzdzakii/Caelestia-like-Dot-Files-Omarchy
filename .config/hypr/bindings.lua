@@ -95,6 +95,10 @@ o.bind("SUPER + SHIFT + ESCAPE", "System menu", { menu = "system" })
 -- Level 3 Extended Caelestia plugins (Notification Center, Utilities, Launcher, Style Studio)
 o.bind("SUPER + ALT + N", "Notification Center", "omarchy-shell shell toggle caelestia.notif-center")
 o.bind("SUPER + ALT + T", "Top Drawer (Tools)", "omarchy-shell caelestia-dashboard toggleTab tools")
+-- Reminders live in the drawer's calendar, where they survive a restart (was: Omarchy's own).
+o.rebind("SUPER + CTRL + R", "New reminder", "omarchy-shell caelestia-dashboard addReminder")
+o.rebind("SUPER + CTRL + ALT + R", "Show reminders", "omarchy-shell caelestia-dashboard toggleTab calendar")
+hl.unbind("SUPER + SHIFT + CTRL + R") -- Clear reminders
 o.bind("SUPER + ALT + R", "Omarchy menu", { menu = "root" })
 o.bind("SUPER + SHIFT + R", "Apps", "omarchy-shell omarchy.dock apps")
 o.rebind("SUPER + SHIFT + SPACE", "Theme deck", "omarchy-shell muham-deck openMode theme")

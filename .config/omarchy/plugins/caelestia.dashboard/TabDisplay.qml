@@ -31,10 +31,7 @@ Item {
   property string selectedName: ""
   property string pendingMode: ""
 
-  // Quick toggles & text size
-  property bool stayAwakeEnabled: false
-  property bool nightLightEnabled: false
-  property int nightLightTemp: 0
+  // Text size
   property int textSizePreviewPx: -1
   property bool brightnessDragging: false
   property string pendingBriMonitor: ""
@@ -156,7 +153,6 @@ Item {
     if (active) {
       refreshAll()
     } else {
-      statusFollowupTimer.stop()
       pendingSettleTimer.stop()
       pendingMode = ""
       textSizePreviewPx = -1
@@ -174,7 +170,6 @@ Item {
 
   function refreshAll() {
     if (!stateProc.running) stateProc.running = true
-    if (!statusProc.running) statusProc.running = true
   }
 
   function runAction(argv) {
@@ -278,20 +273,6 @@ Item {
     runAction(["omarchy-display-text-size", "reset"])
   }
 
-  function toggleStayAwake() {
-    stayAwakeEnabled = !stayAwakeEnabled
-    Util.execArgv(["omarchy", "toggle", "idle"])
-    statusFollowupTimer.interval = 280
-    statusFollowupTimer.restart()
-  }
-
-  function toggleNightLight() {
-    nightLightEnabled = !nightLightEnabled
-    Util.execArgv(["omarchy", "toggle", "nightlight"])
-    statusFollowupTimer.interval = 700
-    statusFollowupTimer.restart()
-  }
-
   function openFullMonitorPanel() {
     drawer.dismissAndLaunch(["omarchy-shell", "shell", "toggle", "omarchy.monitor"])
   }
@@ -337,30 +318,6 @@ Item {
   }
 
   Process {
-    id: statusProc
-    command: [
-      "bash", "-c",
-      "idle=$(omarchy-toggle-idle status 2>/dev/null); " +
-      "nl=$(omarchy-toggle-nightlight --status 2>/dev/null); " +
-      "jq -cn --arg idle \"$idle\" --arg nl \"$nl\" " +
-      "'((try ($idle | fromjson) catch {})) as $i | ((try ($nl | fromjson) catch {})) as $n | " +
-      "{stayAwake: ($i.enabled == true), nightLight: ($n.enabled == true), " +
-      "nightLightTemp: (if ($n.temperature | type) == \"number\" then $n.temperature else 0 end)}'"
-    ]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        try {
-          var data = JSON.parse(String(text || "{}"))
-          tab.stayAwakeEnabled = data.stayAwake === true
-          tab.nightLightEnabled = data.nightLight === true
-          tab.nightLightTemp = Number(data.nightLightTemp) || 0
-        } catch (e) {}
-      }
-    }
-  }
-
-  Process {
     id: actionProc
     stdout: StdioCollector { waitForEnd: true }
     onRunningChanged: {
@@ -373,13 +330,6 @@ Item {
     running: tab.active
     repeat: true
     onTriggered: tab.refreshAll()
-  }
-
-  Timer {
-    id: statusFollowupTimer
-    interval: 350
-    repeat: false
-    onTriggered: if (tab.active && !statusProc.running) statusProc.running = true
   }
 
   Timer {
@@ -416,7 +366,7 @@ Item {
     property bool tileAvailable: true
     signal clicked()
 
-    height: Style.space(48)
+    height: Style.space(100)
     radius: drawer.pillRadius
     opacity: tileAvailable ? 1.0 : 0.45
     color: selected
@@ -478,75 +428,6 @@ Item {
     }
   }
 
-  // Reusable Compact Eye-Care Toggle Tile
-  component EyeCareTile: Rectangle {
-    id: ecTile
-    property string icon: ""
-    property string title: ""
-    property string subtitle: ""
-    property bool activeState: false
-    signal clicked()
-
-    height: Style.space(42)
-    radius: drawer.pillRadius
-    color: activeState
-      ? (ecMouse.containsMouse ? Qt.lighter(drawer.accent, 1.07) : drawer.accent)
-      : (ecMouse.containsMouse ? drawer.accentSoft : drawer.cardSurfaceHigh)
-    border.width: 1
-    border.color: activeState
-      ? Util.alpha(drawer.accent, 0.9)
-      : (ecMouse.containsMouse ? Util.alpha(drawer.accent, 0.38) : drawer.outlineSubtle)
-    scale: ecMouse.pressed ? 0.97 : 1.0
-
-    Behavior on color { ColorAnimation { duration: Style.duration(130); easing.type: Easing.OutCubic } }
-    Behavior on scale { NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic } }
-
-    Row {
-      anchors.fill: parent
-      anchors.leftMargin: Style.space(9)
-      anchors.rightMargin: Style.space(8)
-      spacing: Style.space(7)
-
-      PlainText {
-        anchors.verticalCenter: parent.verticalCenter
-        text: ecTile.icon
-        color: ecTile.activeState ? drawer.onAccent : drawer.accent
-        font.pixelSize: Style.font.body
-      }
-
-      Column {
-        anchors.verticalCenter: parent.verticalCenter
-        width: Math.max(36, parent.width - Style.space(26))
-        spacing: 0
-
-        PlainText {
-          width: parent.width
-          text: ecTile.title
-          color: ecTile.activeState ? drawer.onAccent : drawer.fgPrimary
-          font.pixelSize: Style.font.caption
-          font.bold: true
-          elide: Text.ElideRight
-        }
-
-        PlainText {
-          width: parent.width
-          text: ecTile.subtitle
-          color: ecTile.activeState ? Util.alpha(drawer.onAccent, 0.84) : drawer.fgMuted
-          font.pixelSize: Math.max(9, Style.font.caption - 1)
-          elide: Text.ElideRight
-        }
-      }
-    }
-
-    MouseArea {
-      id: ecMouse
-      anchors.fill: parent
-      hoverEnabled: true
-      cursorShape: Qt.PointingHandCursor
-      onClicked: ecTile.clicked()
-    }
-  }
-
   // Reusable Option Pill for Resolution / Refresh / Scale / Orientation / Position
   component SettingPill: Rectangle {
     id: sPill
@@ -554,7 +435,7 @@ Item {
     property bool selected: false
     signal clicked()
 
-    height: Style.space(26)
+    height: Style.space(32)
     radius: height / 2
     color: selected
       ? drawer.accent
@@ -605,7 +486,7 @@ Item {
       // ---- SCREEN MODE / PROJECTION + SCREEN OFF CARD ----
       Rectangle {
         width: parent.width
-        height: Style.space(192)
+        height: parent.height - brightnessCard.height - parent.spacing
         radius: drawer.cardRadius
         color: drawer.cardSurface
         border.width: 1
@@ -705,7 +586,7 @@ Item {
           // Screen Off Action Bar
           Rectangle {
             width: parent.width
-            height: Style.space(36)
+            height: Style.space(44)
             radius: drawer.pillRadius
             color: offMouse.containsMouse ? drawer.urgentSoft : drawer.cardSurfaceHigh
             border.width: 1
@@ -767,10 +648,11 @@ Item {
         }
       }
 
-      // ---- BRIGHTNESS + NIGHT LIGHT / STAY AWAKE CARD ----
+      // ---- BRIGHTNESS CARD ----
       Rectangle {
+        id: brightnessCard
         width: parent.width
-        height: Math.max(90, parent.height - Style.space(192) - Style.space(10))
+        height: Style.space(66)
         radius: drawer.cardRadius
         color: drawer.cardSurface
         border.width: 1
@@ -828,32 +710,6 @@ Item {
             }
           }
 
-          // Night Light + Stay Awake Row
-          Row {
-            width: parent.width
-            spacing: Style.space(7)
-            readonly property int halfW: Math.floor((width - spacing) / 2)
-
-            EyeCareTile {
-              width: parent.halfW
-              icon: tab.nightLightEnabled ? "󰖔" : "󰖙"
-              title: drawer.strings.t("display.nightLight")
-              subtitle: tab.nightLightEnabled
-                ? (tab.nightLightTemp > 0 ? (tab.nightLightTemp + "K") : drawer.strings.t("display.active"))
-                : drawer.strings.t("display.off")
-              activeState: tab.nightLightEnabled
-              onClicked: tab.toggleNightLight()
-            }
-
-            EyeCareTile {
-              width: parent.width - parent.halfW - parent.spacing
-              icon: tab.stayAwakeEnabled ? "󰅶" : "󰾪"
-              title: drawer.strings.t("display.stayAwake")
-              subtitle: tab.stayAwakeEnabled ? drawer.strings.t("display.active") : drawer.strings.t("display.off")
-              activeState: tab.stayAwakeEnabled
-              onClicked: tab.toggleStayAwake()
-            }
-          }
         }
       }
     }
@@ -870,7 +726,8 @@ Item {
       Column {
         anchors.fill: parent
         anchors.margins: Style.space(11)
-        spacing: Style.space(8)
+        // The Position row only exists with several screens; keep the card full either way
+        spacing: Style.space(tab.enabledDisplays.length > 1 && !tab.mirroredNow ? 18 : 24)
 
         // Header: Display Switcher / Spec + Full Panel button
         Item {
@@ -1016,7 +873,7 @@ Item {
         // ---- Resolution Row ----
         Item {
           width: parent.width
-          height: Style.space(28)
+          height: Style.space(36)
 
           PlainText {
             anchors.left: parent.left
@@ -1059,7 +916,7 @@ Item {
         // ---- Refresh Rate Row ----
         Item {
           width: parent.width
-          height: Style.space(28)
+          height: Style.space(36)
 
           PlainText {
             anchors.left: parent.left
@@ -1102,7 +959,7 @@ Item {
         // ---- Scale Row ----
         Item {
           width: parent.width
-          height: Style.space(28)
+          height: Style.space(36)
 
           PlainText {
             anchors.left: parent.left
@@ -1144,7 +1001,7 @@ Item {
         // ---- Orientation Row ----
         Item {
           width: parent.width
-          height: Style.space(28)
+          height: Style.space(36)
 
           PlainText {
             anchors.left: parent.left
@@ -1188,7 +1045,7 @@ Item {
         // ---- Position Row (visible in Extend mode with 2+ active screens) ----
         Item {
           width: parent.width
-          height: Style.space(28)
+          height: Style.space(36)
           visible: tab.enabledDisplays.length > 1 && !tab.mirroredNow
 
           PlainText {
@@ -1232,7 +1089,7 @@ Item {
         // ---- UI Text Size Row ----
         Item {
           width: parent.width
-          height: Style.space(28)
+          height: Style.space(36)
 
           PlainText {
             anchors.left: parent.left
@@ -1258,7 +1115,7 @@ Item {
             }
 
             Rectangle {
-              height: Style.space(26)
+              height: Style.space(32)
               width: Style.space(68)
               radius: height / 2
               color: drawer.cardSurfaceHigh

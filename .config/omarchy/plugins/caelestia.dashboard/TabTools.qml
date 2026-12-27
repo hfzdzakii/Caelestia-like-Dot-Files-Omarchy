@@ -1,22 +1,14 @@
 import QtQuick
-import QtQuick.Controls
 import Quickshell
 import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
-import qs.Ui
-import "DrawerHelpers.js" as Helpers
 
 Item {
   id: tab
 
   required property var drawer
   property bool active: false
-
-  // ------------------------------------------------------- Display State
-  property string monitorName: "eDP-1"
-  property string monitorSpec: ""
-  property int externalMonitorCount: 0
 
   // ------------------------------------------------------- Toggles State
   property bool stayAwakeEnabled: false
@@ -46,7 +38,6 @@ Item {
     if (active) {
       confirmDeletePath = ""
       refreshToolsStatus()
-      refreshMonitors()
       refreshRecordings()
     } else {
       statusFollowupTimer.stop()
@@ -59,10 +50,6 @@ Item {
     if (!statusProc.running) statusProc.running = true
   }
 
-  function refreshMonitors() {
-    if (!monitorProc.running) monitorProc.running = true
-  }
-
   function refreshRecordings() {
     if (!recordingsProc.running) recordingsProc.running = true
   }
@@ -73,11 +60,6 @@ Item {
   }
 
   // ------------------------------------------------------------- Actions
-  function openDisplaySettings() {
-    drawer.activeTab = 3
-    drawer.focusKeyCatcher()
-  }
-
   function toggleStayAwake() {
     stayAwakeEnabled = !stayAwakeEnabled
     Util.execArgv(["omarchy", "toggle", "idle"])
@@ -103,6 +85,10 @@ Item {
 
   function launchScreenshot() {
     drawer.dismissAndLaunch(["omarchy", "capture", "screenshot", "region", "copy"])
+  }
+
+  function launchFullscreenshot() {
+    drawer.dismissAndLaunch(["omarchy", "capture", "screenshot", "fullscreen", "copy"])
   }
 
   function launchOcr() {
@@ -171,30 +157,6 @@ Item {
   }
 
   // ----------------------------------------------------------- Processes
-  Process {
-    id: monitorProc
-    command: ["hyprctl", "monitors", "-j"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        try {
-          var arr = JSON.parse(String(text || "[]"))
-          if (!Array.isArray(arr) || arr.length === 0) return
-          var focused = arr[0]
-          for (var i = 0; i < arr.length; i++) {
-            if (arr[i] && arr[i].focused) { focused = arr[i]; break }
-          }
-          tab.monitorName = String(focused.name || "Display")
-          var hz = Math.round(Number(focused.refreshRate) || 60)
-          var sc = Number(focused.scale) || 1
-          var scStr = (Math.round(sc * 100) % 100 === 0) ? sc.toFixed(0) : sc.toFixed(2).replace(/0$/, "")
-          tab.monitorSpec = focused.width + "×" + focused.height + " @ " + hz + "Hz · " + scStr + "x"
-          tab.externalMonitorCount = Math.max(0, arr.length - 1)
-        } catch (e) {}
-      }
-    }
-  }
-
   Process {
     id: statusProc
     command: [
@@ -285,7 +247,7 @@ Item {
       "    except OSError:\n" +
       "        pass\n" +
       "items.sort(key=lambda x: x['mtime'], reverse=True)\n" +
-      "print(json.dumps({'dir': rec_dir, 'items': items[:4]}))\n"
+      "print(json.dumps({'dir': rec_dir, 'items': items[:12]}))\n"
     ]
     stdout: StdioCollector {
       waitForEnd: true
@@ -321,12 +283,6 @@ Item {
     running: tab.active && tab.recordingActive
     repeat: true
     onTriggered: tab.refreshToolsStatus()
-  }
-
-  QtObject {
-    id: briSliderTheme
-    property color background: drawer.cardSurface
-    property color foreground: drawer.fgPrimary
   }
 
   // Reusable Toggle Pill
@@ -405,7 +361,7 @@ Item {
     property string label: ""
     signal clicked()
 
-    height: Style.space(50)
+    height: Style.space(84)
     radius: drawer.pillRadius
     color: capMouse.containsMouse ? drawer.accentSoft : drawer.cardSurfaceHigh
     border.width: 1
@@ -480,447 +436,343 @@ Item {
     }
   }
 
+  component Card: Rectangle {
+    radius: drawer.cardRadius
+    color: drawer.cardSurface
+    border.width: 1
+    border.color: drawer.outlineSubtle
+  }
+
+  component CardTitle: PlainText {
+    color: drawer.fgMuted
+    font.pixelSize: Style.font.caption
+    font.bold: true
+  }
+
   // =========================================================================
-  // 2-COLUMN TOOLS LAYOUT
+  // LAYOUT: toggles on top, capture and recording left, recordings right
   // =========================================================================
-  Row {
-    id: toolsSplit
+  Column {
     anchors.fill: parent
     spacing: Style.space(10)
 
-    readonly property int colW: Math.round((width - spacing) / 2)
+    Card {
+      id: toggleCard
+      width: parent.width
+      height: Style.space(90)
 
-    // ------------------------------------------- LEFT: Display + Toggles
-    Column {
-      width: toolsSplit.colW
-      height: parent.height
-      spacing: Style.space(10)
-
-      // ---- DISPLAY CARD ----
-      Rectangle {
-        width: parent.width
-        height: Style.space(106)
-        radius: drawer.cardRadius
-        color: drawer.cardSurface
-        border.width: 1
-        border.color: drawer.outlineSubtle
-
-        Column {
-          anchors.fill: parent
-          anchors.margins: Style.space(11)
-          spacing: Style.space(8)
-
-          // Monitor readout + Display Settings button
-          Item {
-            width: parent.width
-            height: Style.space(32)
-
-            Column {
-              anchors.left: parent.left
-              anchors.right: dispSettingsBtn.left
-              anchors.rightMargin: Style.space(8)
-              anchors.verticalCenter: parent.verticalCenter
-              spacing: Style.space(1)
-
-              Row {
-                spacing: Style.space(6)
-                PlainText {
-                  anchors.verticalCenter: parent.verticalCenter
-                  text: "󰍹"
-                  color: drawer.accent
-                  font.pixelSize: Style.font.body
-                }
-                PlainText {
-                  anchors.verticalCenter: parent.verticalCenter
-                  text: tab.monitorName + (tab.externalMonitorCount > 0 ? (" +" + tab.externalMonitorCount) : "")
-                  color: drawer.fgPrimary
-                  font.pixelSize: Style.font.bodySmall
-                  font.bold: true
-                }
-              }
-
-              PlainText {
-                width: parent.width
-                text: tab.monitorSpec || drawer.strings.t("tools.display")
-                color: drawer.fgMuted
-                font.pixelSize: Math.max(9, Style.font.caption - 1)
-                elide: Text.ElideRight
-              }
-            }
-
-            Rectangle {
-              id: dispSettingsBtn
-              anchors.right: parent.right
-              anchors.verticalCenter: parent.verticalCenter
-              height: Style.space(26)
-              width: dispBtnLabel.implicitWidth + Style.space(14)
-              radius: height / 2
-              color: dispBtnMouse.containsMouse ? drawer.accentSoft : drawer.cardSurfaceHigh
-              border.width: 1
-              border.color: dispBtnMouse.containsMouse ? Util.alpha(drawer.accent, 0.5) : drawer.outlineSubtle
-
-              PlainText {
-                id: dispBtnLabel
-                anchors.centerIn: parent
-                text: drawer.strings.t("tools.displaySettings")
-                color: dispBtnMouse.containsMouse ? drawer.accent : drawer.fgPrimary
-                font.pixelSize: Math.max(9, Style.font.caption - 1)
-                font.bold: true
-              }
-
-              MouseArea {
-                id: dispBtnMouse
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: tab.openDisplaySettings()
-              }
-            }
-          }
-
-          // Smooth Brightness Slider
-          Row {
-            width: parent.width
-            height: Style.space(28)
-            spacing: Style.space(8)
-
-            PlainText {
-              anchors.verticalCenter: parent.verticalCenter
-              text: Helpers.brightnessIconFor(drawer.brightnessPercent)
-              color: drawer.accent
-              font.pixelSize: Style.font.icon
-            }
-
-            PanelSlider {
-              id: briSlider
-              width: Math.max(100, parent.width - Style.space(62))
-              height: parent.height
-              bar: briSliderTheme
-              enabled: drawer.brightnessAvailable
-              opacity: drawer.brightnessAvailable ? 1.0 : 0.45
-              minimum: 1
-              maximum: 100
-              step: 5
-              integer: true
-              value: drawer.brightnessPercent
-              trackColor: drawer.trackFill
-              fillColor: drawer.accent
-              knobColor: drawer.accent
-              knobSize: Style.space(13)
-              trackHeight: Style.space(4)
-              onDraggingChanged: drawer.brightnessDragging = dragging
-              onMoved: function(v) { drawer.applyBrightness(v) }
-            }
-
-            PlainText {
-              width: Style.space(34)
-              horizontalAlignment: Text.AlignRight
-              anchors.verticalCenter: parent.verticalCenter
-              text: drawer.brightnessAvailable ? (drawer.brightnessPercent + "%") : "--"
-              color: drawer.fgMuted
-              font.pixelSize: Style.font.caption
-              font.bold: true
-            }
-          }
-        }
+      CardTitle {
+        x: Style.space(14)
+        y: Style.space(10)
+        text: drawer.strings.t("tools.toggles")
       }
 
-      // ---- QUICK TOGGLES CARD (2x2 Grid) ----
-      Rectangle {
-        width: parent.width
-        height: parent.height - Style.space(106) - Style.space(10) - Style.space(44) - Style.space(10)
-        radius: drawer.cardRadius
-        color: drawer.cardSurface
-        border.width: 1
-        border.color: drawer.outlineSubtle
-
-        Column {
-          anchors.fill: parent
-          anchors.margins: Style.space(10)
-          spacing: Style.space(7)
-
-          PlainText {
-            text: drawer.strings.t("tools.toggles")
-            color: drawer.fgMuted
-            font.pixelSize: Style.font.caption
-            font.bold: true
-          }
-
-          Grid {
-            width: parent.width
-            columns: 2
-            spacing: Style.space(7)
-            readonly property int cellW: Math.floor((width - spacing) / 2)
-
-            QuickToggleTile {
-              width: parent.cellW
-              icon: tab.stayAwakeEnabled ? "󰅶" : "󰾪"
-              title: drawer.strings.t("tools.stayAwake")
-              subtitle: tab.stayAwakeEnabled ? drawer.strings.t("tools.active") : drawer.strings.t("tools.off")
-              activeState: tab.stayAwakeEnabled
-              onClicked: tab.toggleStayAwake()
-            }
-
-            QuickToggleTile {
-              width: parent.cellW
-              icon: tab.nightLightEnabled ? "󰖔" : "󰖙"
-              title: drawer.strings.t("tools.nightLight")
-              subtitle: tab.nightLightEnabled
-                ? (tab.nightLightTemp > 0 ? (tab.nightLightTemp + "K") : drawer.strings.t("tools.active"))
-                : drawer.strings.t("tools.off")
-              activeState: tab.nightLightEnabled
-              onClicked: tab.toggleNightLight()
-            }
-
-            QuickToggleTile {
-              width: parent.cellW
-              icon: tab.dndEnabled ? "󰂛" : "󰂚"
-              title: drawer.strings.t("tools.dnd")
-              subtitle: tab.dndEnabled ? drawer.strings.t("tools.active") : drawer.strings.t("tools.off")
-              activeState: tab.dndEnabled
-              onClicked: tab.toggleDnd()
-            }
-
-            QuickToggleTile {
-              width: parent.cellW
-              icon: tab.animationsEnabled ? "󰗘" : "󰗙"
-              title: drawer.strings.t("tools.animations")
-              subtitle: tab.animationsEnabled ? drawer.strings.t("tools.enabled") : drawer.strings.t("tools.reduced")
-              activeState: tab.animationsEnabled
-              onClicked: tab.toggleAnimations()
-            }
-          }
-        }
-      }
-
-      // ---- QUICK ACTIONS STRIP (Style Studio + Session Overlay) ----
       Row {
-        width: parent.width
-        height: Style.space(44)
+        id: toggleRow
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: Style.space(10)
         spacing: Style.space(8)
+        readonly property real tileW: (width - spacing * 3) / 4
 
-        readonly property int btnW: Math.floor((width - spacing) / 2)
-
-        Rectangle {
-          width: parent.btnW
-          height: parent.height
-          radius: drawer.cardRadius
-          color: styleBtnMouse.containsMouse ? drawer.accentSoft : drawer.cardSurface
-          border.width: 1
-          border.color: styleBtnMouse.containsMouse ? Util.alpha(drawer.accent, 0.5) : drawer.outlineSubtle
-
-          Row {
-            anchors.centerIn: parent
-            spacing: Style.space(7)
-
-            PlainText {
-              anchors.verticalCenter: parent.verticalCenter
-              text: "󰔎"
-              color: drawer.accent
-              font.pixelSize: Style.font.icon
-            }
-            PlainText {
-              anchors.verticalCenter: parent.verticalCenter
-              text: drawer.strings.t("tools.styleStudio")
-              color: drawer.fgPrimary
-              font.pixelSize: Style.font.bodySmall
-              font.bold: true
-            }
-          }
-
-          MouseArea {
-            id: styleBtnMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: tab.launchStyleStudio()
-          }
+        QuickToggleTile {
+          width: toggleRow.tileW
+          icon: tab.stayAwakeEnabled ? "󰅶" : "󰾪"
+          title: drawer.strings.t("tools.stayAwake")
+          subtitle: tab.stayAwakeEnabled ? drawer.strings.t("tools.active") : drawer.strings.t("tools.off")
+          activeState: tab.stayAwakeEnabled
+          onClicked: tab.toggleStayAwake()
         }
 
-        Rectangle {
-          width: parent.width - parent.btnW - parent.spacing
-          height: parent.height
-          radius: drawer.cardRadius
-          color: sessBtnMouse.containsMouse ? drawer.urgentSoft : drawer.cardSurface
-          border.width: 1
-          border.color: sessBtnMouse.containsMouse ? Util.alpha(drawer.urgent, 0.5) : drawer.outlineSubtle
+        QuickToggleTile {
+          width: toggleRow.tileW
+          icon: tab.nightLightEnabled ? "󰖔" : "󰖙"
+          title: drawer.strings.t("tools.nightLight")
+          subtitle: tab.nightLightEnabled
+            ? (tab.nightLightTemp > 0 ? (tab.nightLightTemp + "K") : drawer.strings.t("tools.active"))
+            : drawer.strings.t("tools.off")
+          activeState: tab.nightLightEnabled
+          onClicked: tab.toggleNightLight()
+        }
 
-          Row {
-            anchors.centerIn: parent
-            spacing: Style.space(7)
+        QuickToggleTile {
+          width: toggleRow.tileW
+          icon: tab.dndEnabled ? "󰂛" : "󰂚"
+          title: drawer.strings.t("tools.dnd")
+          subtitle: tab.dndEnabled ? drawer.strings.t("tools.active") : drawer.strings.t("tools.off")
+          activeState: tab.dndEnabled
+          onClicked: tab.toggleDnd()
+        }
 
-            PlainText {
-              anchors.verticalCenter: parent.verticalCenter
-              text: "󰐥"
-              color: drawer.urgent
-              font.pixelSize: Style.font.icon
-            }
-            PlainText {
-              anchors.verticalCenter: parent.verticalCenter
-              text: drawer.strings.t("tools.session")
-              color: drawer.fgPrimary
-              font.pixelSize: Style.font.bodySmall
-              font.bold: true
-            }
-          }
-
-          MouseArea {
-            id: sessBtnMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: tab.launchSessionOverlay()
-          }
+        QuickToggleTile {
+          width: toggleRow.tileW
+          icon: tab.animationsEnabled ? "󰗘" : "󰗙"
+          title: drawer.strings.t("tools.animations")
+          subtitle: tab.animationsEnabled ? drawer.strings.t("tools.enabled") : drawer.strings.t("tools.reduced")
+          activeState: tab.animationsEnabled
+          onClicked: tab.toggleAnimations()
         }
       }
     }
 
-    // ----------------------------------------- RIGHT: Capture & Recording
-    Rectangle {
-      width: toolsSplit.width - toolsSplit.colW - toolsSplit.spacing
-      height: parent.height
-      radius: drawer.cardRadius
-      color: drawer.cardSurface
-      border.width: 1
-      border.color: drawer.outlineSubtle
+    Row {
+      id: lowerRow
+      width: parent.width
+      height: parent.height - toggleCard.height - parent.spacing
+      spacing: Style.space(10)
+      readonly property real leftW: Math.round((width - spacing) * 0.54)
 
       Column {
-        anchors.fill: parent
-        anchors.margins: Style.space(11)
-        spacing: Style.space(9)
+        width: lowerRow.leftW
+        height: parent.height
+        spacing: Style.space(10)
 
-        PlainText {
-          text: drawer.strings.t("tools.capture")
-          color: drawer.fgMuted
-          font.pixelSize: Style.font.caption
-          font.bold: true
+        Card {
+          id: captureCard
+          width: parent.width
+          height: Style.space(136)
+
+          CardTitle {
+            x: Style.space(14)
+            y: Style.space(12)
+            text: drawer.strings.t("tools.capture")
+          }
+
+          Row {
+            id: captureRow
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.margins: Style.space(10)
+            spacing: Style.space(7)
+            readonly property real tileW: (width - spacing * 4) / 5
+
+              CaptureBtn {
+                width: captureRow.tileW
+                icon: "󰆞"
+                label: drawer.strings.t("tools.screenshot")
+                onClicked: tab.launchScreenshot()
+              }
+              CaptureBtn {
+                width: captureRow.tileW
+                icon: "󰍹"
+                label: drawer.strings.t("tools.fullscreen")
+                onClicked: tab.launchFullscreenshot()
+              }
+              CaptureBtn {
+                width: captureRow.tileW
+                icon: "󰦨"
+                label: drawer.strings.t("tools.ocr")
+                onClicked: tab.launchOcr()
+              }
+              CaptureBtn {
+                width: captureRow.tileW
+                icon: "󰐲"
+                label: drawer.strings.t("tools.qr")
+                onClicked: tab.launchQrScan()
+              }
+              CaptureBtn {
+                width: captureRow.tileW
+                icon: "󰈋"
+                label: drawer.strings.t("tools.colorPicker")
+                onClicked: tab.launchColorPicker()
+              }
+          }
         }
 
-        // 4 Capture Action Tiles
+        Card {
+          width: parent.width
+          height: parent.height - captureCard.height - Style.space(44) - parent.spacing * 2
+
+          Column {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.margins: Style.space(14)
+            spacing: Style.space(10)
+
+            CardTitle { text: drawer.strings.t("tools.recording") }
+
+            // Record Button + Option Chips Row
+            Item {
+              width: parent.width
+              height: Style.space(32)
+
+              Rectangle {
+                id: recActionBtn
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                height: Style.space(30)
+                width: recBtnRow.implicitWidth + Style.space(18)
+                radius: height / 2
+                color: tab.recordingActive
+                  ? drawer.urgent
+                  : (recBtnMouse.containsMouse ? Qt.lighter(drawer.accent, 1.07) : drawer.accent)
+
+                Row {
+                  id: recBtnRow
+                  anchors.centerIn: parent
+                  spacing: Style.space(6)
+
+                  PlainText {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: tab.recordingActive ? "󰓛" : "󰻃"
+                    color: tab.recordingActive ? drawer.onUrgent : drawer.onAccent
+                    font.pixelSize: Style.font.body
+                  }
+                  PlainText {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: tab.recordingStopping
+                      ? drawer.strings.t("tools.recordStopping")
+                      : (tab.recordingActive ? drawer.strings.t("tools.recordStop") : drawer.strings.t("tools.recordStart"))
+                    color: tab.recordingActive ? drawer.onUrgent : drawer.onAccent
+                    font.pixelSize: Style.font.caption
+                    font.bold: true
+                  }
+                }
+
+                MouseArea {
+                  id: recBtnMouse
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: tab.recordingActive ? tab.stopRecording() : tab.startRecording()
+                }
+              }
+
+              Row {
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Style.space(4)
+
+                RecChip {
+                  label: drawer.strings.t("tools.optAudio")
+                  selected: tab.optDesktopAudio
+                  disabled: tab.recordingActive
+                  onToggled: tab.optDesktopAudio = !tab.optDesktopAudio
+                }
+                RecChip {
+                  label: drawer.strings.t("tools.optMic")
+                  selected: tab.optMicrophoneAudio
+                  disabled: tab.recordingActive
+                  onToggled: tab.optMicrophoneAudio = !tab.optMicrophoneAudio
+                }
+                RecChip {
+                  label: drawer.strings.t("tools.optFull")
+                  selected: tab.optFullscreen
+                  disabled: tab.recordingActive
+                  onToggled: tab.optFullscreen = !tab.optFullscreen
+                }
+              }
+            }
+          }
+        }
+
+        // ---- QUICK ACTIONS STRIP (Style Studio + Session Overlay) ----
         Row {
           width: parent.width
-          spacing: Style.space(6)
-          readonly property real tileW: (width - spacing * 3) / 4
+          height: Style.space(44)
+          spacing: Style.space(8)
 
-          CaptureBtn {
-            width: parent.tileW
-            icon: "󰄀"
-            label: drawer.strings.t("tools.screenshot")
-            onClicked: tab.launchScreenshot()
-          }
-          CaptureBtn {
-            width: parent.tileW
-            icon: "󰦨"
-            label: drawer.strings.t("tools.ocr")
-            onClicked: tab.launchOcr()
-          }
-          CaptureBtn {
-            width: parent.tileW
-            icon: "󰐲"
-            label: drawer.strings.t("tools.qr")
-            onClicked: tab.launchQrScan()
-          }
-          CaptureBtn {
-            width: parent.tileW
-            icon: "󰈋"
-            label: drawer.strings.t("tools.colorPicker")
-            onClicked: tab.launchColorPicker()
-          }
-        }
-
-        // Record Button + Option Chips Row
-        Item {
-          width: parent.width
-          height: Style.space(32)
+          readonly property int btnW: Math.floor((width - spacing) / 2)
 
           Rectangle {
-            id: recActionBtn
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            height: Style.space(30)
-            width: recBtnRow.implicitWidth + Style.space(18)
-            radius: height / 2
-            color: tab.recordingActive
-              ? drawer.urgent
-              : (recBtnMouse.containsMouse ? Qt.lighter(drawer.accent, 1.07) : drawer.accent)
+            width: parent.btnW
+            height: parent.height
+            radius: drawer.cardRadius
+            color: styleBtnMouse.containsMouse ? drawer.accentSoft : drawer.cardSurface
+            border.width: 1
+            border.color: styleBtnMouse.containsMouse ? Util.alpha(drawer.accent, 0.5) : drawer.outlineSubtle
 
             Row {
-              id: recBtnRow
               anchors.centerIn: parent
-              spacing: Style.space(6)
+              spacing: Style.space(7)
 
               PlainText {
                 anchors.verticalCenter: parent.verticalCenter
-                text: tab.recordingActive ? "󰓛" : "󰻃"
-                color: tab.recordingActive ? drawer.onUrgent : drawer.onAccent
-                font.pixelSize: Style.font.body
+                text: "󰔎"
+                color: drawer.accent
+                font.pixelSize: Style.font.icon
               }
               PlainText {
                 anchors.verticalCenter: parent.verticalCenter
-                text: tab.recordingStopping
-                  ? drawer.strings.t("tools.recordStopping")
-                  : (tab.recordingActive ? drawer.strings.t("tools.recordStop") : drawer.strings.t("tools.recordStart"))
-                color: tab.recordingActive ? drawer.onUrgent : drawer.onAccent
-                font.pixelSize: Style.font.caption
+                text: drawer.strings.t("tools.styleStudio")
+                color: drawer.fgPrimary
+                font.pixelSize: Style.font.bodySmall
                 font.bold: true
               }
             }
 
             MouseArea {
-              id: recBtnMouse
+              id: styleBtnMouse
               anchors.fill: parent
               hoverEnabled: true
               cursorShape: Qt.PointingHandCursor
-              onClicked: tab.recordingActive ? tab.stopRecording() : tab.startRecording()
+              onClicked: tab.launchStyleStudio()
             }
           }
 
-          Row {
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Style.space(4)
+          Rectangle {
+            width: parent.width - parent.btnW - parent.spacing
+            height: parent.height
+            radius: drawer.cardRadius
+            color: sessBtnMouse.containsMouse ? drawer.urgentSoft : drawer.cardSurface
+            border.width: 1
+            border.color: sessBtnMouse.containsMouse ? Util.alpha(drawer.urgent, 0.5) : drawer.outlineSubtle
 
-            RecChip {
-              label: drawer.strings.t("tools.optAudio")
-              selected: tab.optDesktopAudio
-              disabled: tab.recordingActive
-              onToggled: tab.optDesktopAudio = !tab.optDesktopAudio
+            Row {
+              anchors.centerIn: parent
+              spacing: Style.space(7)
+
+              PlainText {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "󰐥"
+                color: drawer.urgent
+                font.pixelSize: Style.font.icon
+              }
+              PlainText {
+                anchors.verticalCenter: parent.verticalCenter
+                text: drawer.strings.t("tools.session")
+                color: drawer.fgPrimary
+                font.pixelSize: Style.font.bodySmall
+                font.bold: true
+              }
             }
-            RecChip {
-              label: drawer.strings.t("tools.optMic")
-              selected: tab.optMicrophoneAudio
-              disabled: tab.recordingActive
-              onToggled: tab.optMicrophoneAudio = !tab.optMicrophoneAudio
-            }
-            RecChip {
-              label: drawer.strings.t("tools.optFull")
-              selected: tab.optFullscreen
-              disabled: tab.recordingActive
-              onToggled: tab.optFullscreen = !tab.optFullscreen
+
+            MouseArea {
+              id: sessBtnMouse
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: tab.launchSessionOverlay()
             }
           }
         }
+      }
 
-        // Divider + Recent Recordings Header
-        Rectangle {
-          width: parent.width
-          height: 1
-          color: drawer.outlineSubtle
-        }
+      Card {
+        width: lowerRow.width - lowerRow.leftW - lowerRow.spacing
+        height: parent.height
 
-        PlainText {
+        CardTitle {
+          id: recordingsTitle
+          x: Style.space(14)
+          y: Style.space(12)
           text: drawer.strings.t("tools.recentRecordings")
-          color: drawer.fgMuted
-          font.pixelSize: Style.font.caption
-          font.bold: true
         }
 
-        // Recent ~/Videos Recordings List
         ListView {
-          width: parent.width
-          height: Math.max(60, parent.height - Style.space(156))
+          anchors.top: recordingsTitle.bottom
+          anchors.topMargin: Style.space(8)
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.bottom: parent.bottom
+          anchors.leftMargin: Style.space(8)
+          anchors.rightMargin: Style.space(8)
+          anchors.bottomMargin: Style.space(8)
           clip: true
-          spacing: Style.space(4)
+          spacing: Style.space(2)
           boundsBehavior: Flickable.StopAtBounds
           model: tab.recentRecordings
 
@@ -929,7 +781,7 @@ Item {
             readonly property bool pendingDelete: tab.confirmDeletePath === modelData.path
 
             width: ListView.view.width
-            height: Style.space(30)
+            height: Style.space(34)
             radius: drawer.pillRadius
             color: recItemMouse.containsMouse ? drawer.cardSurfaceHigh : "transparent"
 

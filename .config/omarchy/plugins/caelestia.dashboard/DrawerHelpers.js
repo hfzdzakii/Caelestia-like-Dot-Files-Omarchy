@@ -67,6 +67,8 @@ function buildCalendarCells(year, month, todayDate) {
     }
 
     cells.push({
+      key: cellYear + "-" + String(cellMonth + 1).padStart(2, "0") + "-" + String(dayNum).padStart(2, "0"),
+      date: new Date(cellYear, cellMonth, dayNum),
       day: dayNum,
       inMonth: inMonth,
       isToday: inMonth && cellYear === tY && cellMonth === tM && dayNum === tD
@@ -406,4 +408,13 @@ function placeDisplay(displays, targetName, side) {
   return combined.map(function(rect) {
     return { name: rect.name, x: rect.x - finalBounds.x, y: rect.y - finalBounds.y }
   })
+}
+
+// 1:05:09, 25:00 (milliseconds in, rounded up so a fresh timer shows its full length)
+function formatCountdown(ms) {
+  var total = Math.ceil(Math.max(0, ms) / 1000)
+  var hours = Math.floor(total / 3600)
+  var minutes = Math.floor(total / 60) % 60
+  var text = String(minutes).padStart(2, "0") + ":" + String(total % 60).padStart(2, "0")
+  return hours > 0 ? hours + ":" + text : text
 }

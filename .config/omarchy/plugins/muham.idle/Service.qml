@@ -396,6 +396,9 @@ Item {
 
   Component.onCompleted: {
     logEvent("service-ready")
+    // A shell restart during the screensaver kills it before it can show the
+    // cursor again, so always clean up after the previous shell.
+    screensaverStopProcess.running = true
     retimeIdleMonitor()
     refreshStayAwakeState()
   }

@@ -78,7 +78,7 @@ Item {
         readonly property int weatherWidth: Math.round((width - spacing) * 0.39)
         readonly property int profileWidth: width - spacing - weatherWidth
 
-        // ---- Weather Card (Sleman via Open-Meteo) ----
+        // ---- Weather Card (Open-Meteo) ----
         Rectangle {
           width: parent.weatherWidth
           height: parent.height
@@ -129,7 +129,7 @@ Item {
 
               PlainText {
                 width: parent.width
-                text: drawer.strings.t("dashboard.weatherLocation")
+                text: drawer.planner.placeName
                   + (drawer.weatherReady && drawer.weatherHumidity >= 0 ? (" · " + drawer.weatherHumidity + "%") : "")
                 color: drawer.fgMuted
                 font.pixelSize: Math.max(9, Style.font.caption - 1)
@@ -143,7 +143,7 @@ Item {
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onClicked: drawer.refreshWeather(true)
+            onClicked: { drawer.planner.refreshPlace(); drawer.refreshWeather(true) }
           }
         }
 
@@ -302,7 +302,7 @@ Item {
               anchors.horizontalCenter: parent.horizontalCenter
               text: tab.hourStr
               color: drawer.fgPrimary
-              font.pixelSize: Style.space(28)
+              font.pixelSize: Style.space(36)
               font.bold: true
             }
 
@@ -326,7 +326,7 @@ Item {
               anchors.horizontalCenter: parent.horizontalCenter
               text: tab.minuteStr
               color: drawer.fgPrimary
-              font.pixelSize: Style.space(28)
+              font.pixelSize: Style.space(36)
               font.bold: true
             }
 
@@ -343,7 +343,7 @@ Item {
             PlainText {
               width: parent.width
               horizontalAlignment: Text.AlignHCenter
-              text: drawer.strings.t("dashboard.worldNote")
+              text: [drawer.planner.placeName, Qt.formatDateTime(drawer.nowDate, "t")].filter(function(part) { return part !== "" }).join(" · ")
               color: Util.alpha(drawer.accent, 0.85)
               font.pixelSize: Math.max(9, Style.font.caption - 1)
               elide: Text.ElideRight
@@ -467,7 +467,11 @@ Item {
                 model: tab.calendarCells
 
                 Item {
+                  id: dayCell
                   required property var modelData
+                  readonly property var holiday: (drawer.planner.holidays[modelData.key] || [])[0] || null
+                  readonly property bool dayOff: !!holiday && holiday.kind !== "observance"
+
                   width: parent.cellW
                   height: parent.cellH
 
@@ -476,17 +480,37 @@ Item {
                     width: parent.parent.badgeSize
                     height: parent.parent.badgeSize
                     radius: width / 2
-                    color: modelData.isToday ? drawer.accent : "transparent"
+                    color: dayCell.modelData.isToday ? drawer.accent
+                      : (dayMouse.containsMouse ? drawer.cardSurfaceHigh : "transparent")
 
                     PlainText {
                       anchors.centerIn: parent
-                      text: String(modelData.day)
-                      color: modelData.isToday
-                        ? drawer.onAccent
-                        : (modelData.inMonth ? drawer.fgPrimary : Util.alpha(drawer.fgMuted, 0.42))
+                      text: String(dayCell.modelData.day)
+                      color: dayCell.modelData.isToday ? drawer.onAccent
+                        : (dayCell.dayOff ? drawer.holidayColor(dayCell.holiday.kind) : drawer.fgPrimary)
+                      opacity: dayCell.modelData.inMonth ? 1.0 : 0.4
                       font.pixelSize: Style.font.caption
-                      font.bold: modelData.isToday
+                      font.bold: dayCell.modelData.isToday || dayCell.dayOff
                     }
+
+                    Rectangle {
+                      visible: drawer.planner.hasOpenItems(dayCell.modelData.key)
+                      anchors.horizontalCenter: parent.horizontalCenter
+                      anchors.bottom: parent.bottom
+                      anchors.bottomMargin: Style.space(1)
+                      width: Style.space(4)
+                      height: width
+                      radius: width / 2
+                      color: dayCell.modelData.isToday ? drawer.onAccent : drawer.accent
+                    }
+                  }
+
+                  MouseArea {
+                    id: dayMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: drawer.showDay(dayCell.modelData.date)
                   }
                 }
               }
@@ -768,7 +792,7 @@ Item {
           anchors.fill: parent
           hoverEnabled: true
           cursorShape: Qt.PointingHandCursor
-          onClicked: drawer.activeTab = 1
+          onClicked: drawer.showTab("media")
         }
       }
 
@@ -780,17 +804,17 @@ Item {
         // Circular Album Art
         Item {
           width: parent.width
-          height: Style.space(102)
+          height: Style.space(146)
 
           CircularImage {
-            width: Style.space(98)
-            height: Style.space(98)
+            width: Style.space(138)
+            height: Style.space(138)
             anchors.centerIn: parent
             sourceUrl: drawer.mediaArtUrl !== "" ? drawer.mediaArtUrl : ""
             fallbackText: "󰝚"
             fallbackBg: drawer.accentSoft
             fallbackFg: drawer.accent
-            fallbackPixelSize: Style.space(34)
+            fallbackPixelSize: Style.space(46)
             fallbackBold: false
             borderColor: Util.alpha(drawer.accent, drawer.mediaPlaying ? 0.65 : 0.30)
             borderWidth: 2
@@ -916,7 +940,7 @@ Item {
         // Sleek Mini Audio Visualizer
         Item {
           width: parent.width
-          height: Math.max(Style.space(34), mediaCard.height - Style.space(236))
+          height: Math.max(Style.space(34), mediaCard.height - Style.space(280))
 
           Row {
             id: miniVisRow

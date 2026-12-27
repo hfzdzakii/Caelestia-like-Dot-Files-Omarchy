@@ -30,14 +30,22 @@ Item {
   // (top-edge envelope + the drawer clip, which is the parent of every tab and
   // card) because child MouseAreas with hoverEnabled can steal hover from a
   // handler that sits beneath them as a sibling.
-  readonly property bool pointerInDrawer: drawerHoverHandler.hovered || drawerClipHoverHandler.hovered
+  readonly property bool pointerInDrawer: drawerHoverHandler.hovered || drawerClipHoverHandler.hovered || dropWaiting
   onPointerInDrawerChanged: {
     if (!root.opened || !root.openedByHover) return
     if (root.pointerInDrawer) hoverCloseTimer.stop()
     else if (!root.textInputFocused && !hoverOpenGraceTimer.running) hoverCloseTimer.restart()
   }
-  property bool textInputFocused: false
-  property int activeTab: 0 // 0: Dashboard, 1: Media & Audio, 2: Tools, 3: Display
+  // Files being dragged over the drawer
+  readonly property bool dropWaiting: drawerDrop.containsDrag && !draggingOut
+  // Files being dragged off the shelf. The window has to live until they land,
+  // but out of the way: the drawer closes once the pointer leaves it.
+  property bool draggingOut: false
+  // The text box that has the keyboard, if any
+  property var focusedInput: null
+  readonly property bool textInputFocused: focusedInput !== null
+  property int activeTab: 0 // index into tabMeta
+  readonly property string activeTabId: tabMeta[activeTab] ? tabMeta[activeTab].id : ""
 
   readonly property bool sessionLocked: !!(shell && shell.sessionLocked === true)
 
@@ -48,21 +56,57 @@ Item {
     directory: Qt.resolvedUrl("i18n")
   }
 
+  // Order here is the order on screen and of the number keys (1-9, then 0).
   readonly property var tabMeta: [
     { id: "dashboard", icon: "󰕮", label: i18nStrings.t("tabs.dashboard") },
     { id: "media", icon: "󰎈", label: i18nStrings.t("tabs.media") },
+    { id: "calendar", icon: "󰃭", label: i18nStrings.t("tabs.calendar") },
+    { id: "todo", icon: "󰄲", label: i18nStrings.t("tabs.todo") },
+    { id: "notes", icon: "󰠮", label: i18nStrings.t("tabs.notes") },
+    { id: "shelf", icon: "󰀼", label: i18nStrings.t("tabs.shelf") },
     { id: "tools", icon: "󰒓", label: i18nStrings.t("tabs.tools") },
+    { id: "system", icon: "󰓅", label: i18nStrings.t("tabs.system") },
+    { id: "screentime", icon: "󰔛", label: i18nStrings.t("tabs.screentime") },
     { id: "display", icon: "󰍹", label: i18nStrings.t("tabs.display") }
   ]
+  readonly property var tabAliases: ({
+    "home": "dashboard", "audio": "media", "media-audio": "media", "utilities": "tools",
+    "performance": "system", "screen": "display", "monitor": "display", "monitors": "display"
+  })
 
-  function tabIndexFor(key) {
-    if (typeof key === "number" && key >= 0 && key < 4) return Math.floor(key)
-    var s = String(key || "").trim().toLowerCase()
-    if (s === "0" || s === "dashboard" || s === "home") return 0
-    if (s === "1" || s === "media" || s === "audio" || s === "media-audio") return 1
-    if (s === "2" || s === "tools" || s === "utilities") return 2
-    if (s === "3" || s === "display" || s === "screen" || s === "monitor" || s === "monitors") return 3
+  function tabIndexFor(name) {
+    var key = String(name || "").trim().toLowerCase()
+    if (tabAliases[key]) key = tabAliases[key]
+    for (var i = 0; i < tabMeta.length; i++) if (tabMeta[i].id === key) return i
     return -1
+  }
+
+  readonly property var prefs: plannerStore.prefs
+  function setPref(name, value) { plannerStore.setPref(name, value) }
+
+  function holidayColor(kind) {
+    if (kind === "public") return urgent
+    if (kind === "joint") return isLightTheme ? "#b45309" : "#fdba74"
+    return fgMuted
+  }
+
+  // Puts the keyboard in the open tab's main text box. False if it has none.
+  function focusTab() {
+    var view = { calendar: calendarTab, todo: todoTab, notes: notesTab }[activeTabId]
+    if (!view) return false
+    view.focusMain()
+    return true
+  }
+
+  function showDay(date) {
+    calendarTab.showDay(date)
+    showTab("calendar")
+  }
+
+  function showTab(name) {
+    var idx = tabIndexFor(name)
+    if (idx >= 0) root.activeTab = idx
+    focusKeyCatcher()
   }
 
   // --------------------------------------------------------- Bar & Frame Sync
@@ -197,18 +241,18 @@ Item {
   readonly property int cardRadius: Math.max(12, Style.cornerRadius + 2)
   readonly property int pillRadius: Math.max(10, Style.cornerRadius)
 
-  // Adaptive dimensions tuned for 1200x675 logical screens (~760x390)
+  // One size for every tab, so the drawer never changes shape while switching.
   readonly property int viewportWidth: panel.screen && panel.screen.width > 0 ? panel.screen.width : 1200
   readonly property int viewportHeight: panel.screen && panel.screen.height > 0 ? panel.screen.height : 675
-  readonly property int cardWidth: Math.min(Math.round(Style.space(760)), Math.max(520, viewportWidth - root.leftReserve - root.rightReserve - Style.space(56)))
-  readonly property int cardHeight: Math.min(Math.round(Style.space(394)), Math.max(320, viewportHeight - root.topEdgeInset - Style.space(48)))
+  readonly property int cardWidth: Math.min(Math.round(Style.space(860)), Math.max(520, viewportWidth - root.leftReserve - root.rightReserve - Style.space(56)))
+  readonly property int cardHeight: Math.min(Math.round(Style.space(480)), Math.max(320, viewportHeight - root.topEdgeInset - Style.space(48)))
 
   // ----------------------------------------------------------------- Clock
   property var nowDate: new Date()
   readonly property var activeLocale: Qt.locale(Commons.I18n.formatLocale)
 
   // --------------------------------------------------------------- Weather
-  // Sleman (lat: -7.71556, lon: 110.35556) via Open-Meteo, cached 15 min
+  // Open-Meteo for the location Omarchy uses, cached 15 min
   readonly property string openMeteoUserAgent: "omarchy-shell (+https://github.com/omacom/omarchy)"
   property bool weatherReady: false
   property bool weatherLoading: false
@@ -219,23 +263,20 @@ Item {
   property double weatherFetchedAt: 0
 
   function refreshWeather(force) {
-    if (weatherProc.running) return
+    if (weatherProc.running || !planner.location) return
     var now = Date.now()
     if (!force && weatherReady && (now - weatherFetchedAt) < 15 * 60 * 1000) return
     weatherLoading = true
     weatherProc.running = true
   }
 
-  Component.onCompleted: {
-    refreshWeather(false)
-  }
-
   Process {
     id: weatherProc
     command: [
       "curl", "-fsS", "--max-time", "5", "-A", root.openMeteoUserAgent,
-      "https://api.open-meteo.com/v1/forecast?latitude=-7.71556&longitude=110.35556"
-        + "&current=temperature_2m,relative_humidity_2m,weather_code,is_day&timezone=Asia%2FJakarta"
+      "https://api.open-meteo.com/v1/forecast?latitude="
+        + (root.planner.location ? root.planner.location.latitude + "&longitude=" + root.planner.location.longitude : "")
+        + "&current=temperature_2m,relative_humidity_2m,weather_code,is_day&timezone=auto"
     ]
     stdout: StdioCollector {
       waitForEnd: true
@@ -323,7 +364,7 @@ Item {
   readonly property int barCount: 22
   property var spectrumBars: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   property bool spectrumLive: false
-  readonly property bool needsVisualizer: root.opened && (root.activeTab === 0 || root.activeTab === 1)
+  readonly property bool needsVisualizer: root.opened && (root.activeTabId === "dashboard" || root.activeTabId === "media")
 
   function resetSpectrum() {
     spectrumBars = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -352,7 +393,7 @@ Item {
     if (!needsVisualizer) resetSpectrum()
   }
 
-  // Live PipeWire spectrum — strictly runs ONLY while drawer is open on Tab 0 or Tab 1
+  // Live PipeWire spectrum — strictly runs ONLY while the Dashboard or Media tab is open
   Process {
     id: visProc
     running: root.needsVisualizer
@@ -431,6 +472,31 @@ Item {
   // ------------------------------------------------------------- Lifecycle
   property var pendingLaunchArgv: []
 
+  readonly property alias planner: plannerStore
+
+  Planner {
+    id: plannerStore
+    strings: i18nStrings
+    locale: root.activeLocale
+    onLocationFound: root.refreshWeather(true)
+    onStateDirReady: screenTimeRecorder.begin()
+  }
+
+  readonly property alias screenTime: screenTimeRecorder
+  ScreenTime {
+    id: screenTimeRecorder
+    stateDir: plannerStore.stateDir
+    locked: root.sessionLocked
+  }
+
+  // Gives the keyboard back to the drawer (tab numbers, Escape)
+  function releaseInput() {
+    if (focusedInput) keyCatcher.forceActiveFocus()
+    focusedInput = null
+  }
+
+  onActiveTabChanged: releaseInput()
+
   function focusKeyCatcher() {
     Qt.callLater(function() {
       if (root.opened && !root.textInputFocused) keyCatcher.forceActiveFocus()
@@ -440,7 +506,7 @@ Item {
   function _activateDrawer(tabIdx, fromHover) {
     if (root.sessionLocked) return
     hoverCloseTimer.stop()
-    if (tabIdx >= 0 && tabIdx < 4) root.activeTab = tabIdx
+    if (tabIdx >= 0 && tabIdx < tabMeta.length) root.activeTab = tabIdx
     root.openedByHover = !!fromHover
     root.opened = true
     root.nowDate = new Date()
@@ -468,12 +534,18 @@ Item {
     _activateDrawer(0, true)
   }
 
+  // Files reached the top edge
+  function openForDrop() {
+    if (root.opened || root.sessionLocked) return
+    _activateDrawer(tabIndexFor("shelf"), true)
+  }
+
   function close() {
     hoverCloseTimer.stop()
     hoverOpenGraceTimer.stop()
     root.opened = false
     root.openedByHover = false
-    root.textInputFocused = false
+    root.releaseInput()
   }
 
   function dismiss() {
@@ -515,7 +587,7 @@ Item {
       cpuPrimeTimer.stop()
       hoverCloseTimer.stop()
       hoverOpenGraceTimer.stop()
-      root.textInputFocused = false
+      root.releaseInput()
       resetSpectrum()
     }
   }
@@ -530,6 +602,21 @@ Item {
 
     function toggleTab(tab: string): void {
       root.toggleTabByName(tab)
+    }
+
+    // Super+Ctrl+R: calendar with the reminder box ready to type
+    function addReminder(): void {
+      root.openTabByName("calendar")
+      calendarTab.showDay(new Date())
+      Qt.callLater(root.focusTab)
+    }
+
+    function reminderDone(id: string): void {
+      root.planner.setReminderDone(id, true)
+    }
+
+    function reminderSnooze(id: string): void {
+      root.planner.snoozeReminder(id)
     }
 
     function close(): void {
@@ -601,7 +688,7 @@ Item {
   // ------------------------------------------------------- Telemetry Probe
   function pollTelemetry() {
     if (!telemetryProc.running) telemetryProc.running = true
-    if (root.opened && root.activeTab === 0 && !gpuProc.running) gpuProc.running = true
+    if (root.opened && (root.activeTabId === "dashboard" || root.activeTabId === "system") && !gpuProc.running) gpuProc.running = true
   }
 
   function parseGpu(raw) {
@@ -895,6 +982,12 @@ Item {
           anchors.horizontalCenter: parent.horizontalCenter
           anchors.horizontalCenterOffset: Math.round((edgeWin.screenLeftRes - edgeWin.screenRightRes) / 2)
 
+          DropArea {
+            anchors.fill: parent
+            keys: ["text/uri-list"]
+            onEntered: if (!edgeWin.isFullscreen) root.openForDrop()
+          }
+
           HoverHandler {
             id: edgeHover
             onHoveredChanged: {
@@ -923,10 +1016,18 @@ Item {
   // =========================================================================
   OverlayWindow {
     id: panel
-    shown: root.opened || drawerBody.slideProgress > 0.001
-    shownKeyboardFocus: root.opened ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    shown: root.opened || drawerBody.slideProgress > 0.001 || root.draggingOut
+    shownKeyboardFocus: root.opened && !root.draggingOut ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.namespace: "caelestia-dashboard"
+
+    // Everything outside the drawer must reach the windows below while files
+    // are dragged off the shelf
+    mask: root.draggingOut ? dragMask : null
+    Region {
+      id: dragMask
+      item: root.opened ? drawerHoverEnvelope : null
+    }
 
     // Transparent click-outside catcher keeps desktop & bezel 100% crisp
     MouseArea {
@@ -948,6 +1049,22 @@ Item {
 
       HoverHandler {
         id: drawerHoverHandler
+      }
+
+      DropArea {
+        id: drawerDrop
+        anchors.fill: parent
+        keys: ["text/uri-list"]
+        onEntered: if (!root.draggingOut) root.showTab("shelf")
+        onExited: {
+          if (root.draggingOut) root.dismiss()
+          else if (root.openedByHover) hoverCloseTimer.restart()
+        }
+        onDropped: function(drop) {
+          if (root.draggingOut) return // put back where it came from
+          if (shelfTab.addUrls(drop.urls)) drop.accept(Qt.CopyAction)
+          hoverOpenGraceTimer.restart()
+        }
       }
     }
 
@@ -1155,10 +1272,10 @@ Item {
         // Prevent backdrop click-dismiss when clicking inside the drawer body
         MouseArea {
           anchors.fill: parent
-          onClicked: root.focusKeyCatcher()
+          onClicked: { root.releaseInput(); root.focusKeyCatcher() }
         }
 
-        // Keyboard handler (1-4, Tab/Shift+Tab, Esc — suspended while typing)
+        // Keyboard handler (1-9 and 0, Tab/Shift+Tab, Esc — suspended while typing)
         Item {
           id: keyCatcher
           anchors.fill: parent
@@ -1170,13 +1287,15 @@ Item {
               root.dismiss()
               event.accepted = true
             } else if (event.key === Qt.Key_Tab) {
-              root.activeTab = (root.activeTab + 1) % 4
+              root.activeTab = (root.activeTab + 1) % root.tabMeta.length
               event.accepted = true
             } else if (event.key === Qt.Key_Backtab) {
-              root.activeTab = (root.activeTab + 3) % 4
+              root.activeTab = (root.activeTab + root.tabMeta.length - 1) % root.tabMeta.length
               event.accepted = true
-            } else if (event.text >= "1" && event.text <= "4") {
-              root.activeTab = parseInt(event.text, 10) - 1
+            } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && root.focusTab()) {
+              event.accepted = true
+            } else if (event.text.length === 1 && event.text >= "0" && event.text <= "9") {
+              root.activeTab = (parseInt(event.text, 10) + 9) % 10
               event.accepted = true
             }
           }
@@ -1193,14 +1312,37 @@ Item {
           height: drawerClip.bodyH - Style.space(20)
 
           // ------------------------------------------------------- Tab Bar
+          // Icons only; the name shows in a small label under the hovered icon.
           Item {
             id: tabBar
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.right: parent.right
             height: Style.space(44)
+            z: 10
 
-            readonly property real tabW: width / 4
+            readonly property real tabW: width / root.tabMeta.length
+            readonly property real pillW: Math.min(tabW - Style.space(8), Style.space(58))
+            readonly property real pillH: Style.space(32)
+            property int hoveredTab: -1
+
+            // Accent pill that slides to the active tab
+            Rectangle {
+              width: tabBar.pillW
+              height: tabBar.pillH
+              radius: height / 2
+              y: Style.space(3)
+              x: Math.round(root.activeTab * tabBar.tabW + (tabBar.tabW - width) / 2)
+              color: root.accent
+
+              Behavior on x {
+                NumberAnimation {
+                  duration: Style.duration(240)
+                  easing.type: Easing.Bezier
+                  easing.bezierCurve: Style.easeOut
+                }
+              }
+            }
 
             Row {
               anchors.fill: parent
@@ -1209,6 +1351,7 @@ Item {
                 model: root.tabMeta
 
                 Item {
+                  id: tabItem
                   required property var modelData
                   required property int index
                   readonly property bool isSelected: root.activeTab === index
@@ -1217,35 +1360,24 @@ Item {
                   height: tabBar.height
 
                   Rectangle {
-                    anchors.fill: parent
-                    anchors.topMargin: Style.space(2)
-                    anchors.bottomMargin: Style.space(5)
-                    anchors.leftMargin: Style.space(4)
-                    anchors.rightMargin: Style.space(4)
-                    radius: root.pillRadius
-                    color: tabMouse.containsMouse && !isSelected ? root.cardSurface : "transparent"
+                    y: Style.space(3)
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: tabBar.pillW
+                    height: tabBar.pillH
+                    radius: height / 2
+                    color: tabMouse.containsMouse && !tabItem.isSelected ? root.cardSurfaceHigh : "transparent"
 
                     Behavior on color { ColorAnimation { duration: Style.duration(110) } }
-                  }
-
-                  Column {
-                    anchors.centerIn: parent
-                    anchors.verticalCenterOffset: -Style.space(2)
-                    spacing: Style.space(2)
 
                     PlainText {
-                      anchors.horizontalCenter: parent.horizontalCenter
-                      text: modelData.icon
-                      color: isSelected ? root.accent : (tabMouse.containsMouse ? root.fgPrimary : root.fgMuted)
-                      font.pixelSize: Style.font.icon
-                    }
+                      anchors.centerIn: parent
+                      text: tabItem.modelData.icon
+                      color: tabItem.isSelected
+                        ? root.onAccent
+                        : (tabMouse.containsMouse ? root.fgPrimary : root.fgMuted)
+                      font.pixelSize: Style.font.iconLarge
 
-                    PlainText {
-                      anchors.horizontalCenter: parent.horizontalCenter
-                      text: modelData.label
-                      color: isSelected ? root.fgPrimary : (tabMouse.containsMouse ? root.fgPrimary : root.fgMuted)
-                      font.pixelSize: Style.font.caption
-                      font.bold: isSelected
+                      Behavior on color { ColorAnimation { duration: Style.duration(160) } }
                     }
                   }
 
@@ -1254,8 +1386,12 @@ Item {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
+                    onContainsMouseChanged: {
+                      if (containsMouse) tabBar.hoveredTab = tabItem.index
+                      else if (tabBar.hoveredTab === tabItem.index) tabBar.hoveredTab = -1
+                    }
                     onClicked: {
-                      root.activeTab = index
+                      root.activeTab = tabItem.index
                       root.focusKeyCatcher()
                     }
                   }
@@ -1263,7 +1399,6 @@ Item {
               }
             }
 
-            // Bottom subtle divider line
             Rectangle {
               anchors.left: parent.left
               anchors.right: parent.right
@@ -1272,20 +1407,48 @@ Item {
               color: root.outlineSubtle
             }
 
-            // Smooth animated active underline indicator
+            // Name of the hovered tab, with its number key
             Rectangle {
-              width: Math.round(tabBar.tabW * 0.44)
-              height: Style.space(2.5)
-              radius: height / 2
-              anchors.bottom: parent.bottom
-              x: Math.round(root.activeTab * tabBar.tabW + (tabBar.tabW - width) / 2)
-              color: root.accent
+              id: tabTip
+              property int shownTab: 0
+              readonly property bool wanted: tabBar.hoveredTab >= 0
+              onWantedChanged: if (wanted) shownTab = tabBar.hoveredTab
+              Connections {
+                target: tabBar
+                function onHoveredTabChanged() {
+                  if (tabBar.hoveredTab >= 0) tabTip.shownTab = tabBar.hoveredTab
+                }
+              }
 
-              Behavior on x {
-                NumberAnimation {
-                  duration: Style.duration(220)
-                  easing.type: Easing.Bezier
-                  easing.bezierCurve: Style.easeOut
+              width: tipRow.implicitWidth + Style.space(18)
+              height: Style.space(24)
+              radius: height / 2
+              y: tabBar.height - Style.space(4)
+              x: Math.max(0, Math.min(tabBar.width - width,
+                Math.round((shownTab + 0.5) * tabBar.tabW - width / 2)))
+              color: Qt.tint(Util.alpha(root.bgBase, 1.0), Util.alpha(root.accent, 0.16))
+              border.width: 1
+              border.color: Util.alpha(root.accent, 0.35)
+              opacity: wanted ? 1.0 : 0.0
+              visible: opacity > 0.01
+
+              Behavior on opacity { NumberAnimation { duration: Style.duration(120) } }
+
+              Row {
+                id: tipRow
+                anchors.centerIn: parent
+                spacing: Style.space(7)
+
+                PlainText {
+                  text: root.tabMeta[tabTip.shownTab].label
+                  color: root.fgPrimary
+                  font.pixelSize: Style.font.caption
+                  font.bold: true
+                }
+                PlainText {
+                  text: String((tabTip.shownTab + 1) % 10)
+                  color: root.fgMuted
+                  font.pixelSize: Style.font.caption
                 }
               }
             }
@@ -1303,29 +1466,75 @@ Item {
             TabDashboard {
               anchors.fill: parent
               drawer: root
-              visible: root.activeTab === 0
-              active: root.opened && root.activeTab === 0
+              visible: root.activeTabId === "dashboard"
+              active: root.opened && root.activeTabId === "dashboard"
             }
 
             TabMediaAudio {
               anchors.fill: parent
               drawer: root
-              visible: root.activeTab === 1
-              active: root.opened && root.activeTab === 1
+              visible: root.activeTabId === "media"
+              active: root.opened && root.activeTabId === "media"
+            }
+
+            TabCalendar {
+              id: calendarTab
+              anchors.fill: parent
+              drawer: root
+              visible: root.activeTabId === "calendar"
+              active: root.opened && root.activeTabId === "calendar"
+            }
+
+            TabTodo {
+              id: todoTab
+              anchors.fill: parent
+              drawer: root
+              visible: root.activeTabId === "todo"
+              active: root.opened && root.activeTabId === "todo"
+            }
+
+            TabNotes {
+              id: notesTab
+              anchors.fill: parent
+              drawer: root
+              visible: root.activeTabId === "notes"
+              active: root.opened && root.activeTabId === "notes"
+            }
+
+            TabShelf {
+              id: shelfTab
+              anchors.fill: parent
+              drawer: root
+              visible: root.activeTabId === "shelf"
+              active: root.opened && root.activeTabId === "shelf"
             }
 
             TabTools {
               anchors.fill: parent
               drawer: root
-              visible: root.activeTab === 2
-              active: root.opened && root.activeTab === 2
+              visible: root.activeTabId === "tools"
+              active: root.opened && root.activeTabId === "tools"
             }
 
             TabDisplay {
               anchors.fill: parent
               drawer: root
-              visible: root.activeTab === 3
-              active: root.opened && root.activeTab === 3
+              visible: root.activeTabId === "display"
+              active: root.opened && root.activeTabId === "display"
+            }
+
+            TabSystem {
+              anchors.fill: parent
+              drawer: root
+              visible: root.activeTabId === "system"
+              active: root.opened && root.activeTabId === "system"
+            }
+
+            TabScreenTime {
+              anchors.fill: parent
+              drawer: root
+              visible: root.activeTabId === "screentime"
+              active: root.opened && root.activeTabId === "screentime"
             }
           }
         }

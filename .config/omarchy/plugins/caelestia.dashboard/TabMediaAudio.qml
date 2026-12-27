@@ -217,10 +217,16 @@ Item {
   onActiveChanged: if (active) syncPosition()
 
   Timer {
-    interval: 500
+    interval: lyrics.active ? 150 : 500
     running: tab.active && drawer.hasMedia
     repeat: true
     onTriggered: tab.syncPosition()
+  }
+
+  function seekTo(seconds) {
+    if (!canSeekTrack) return
+    drawer.activePlayer.position = seconds
+    trackPosition = seconds
   }
 
   // Slider theme proxy
@@ -395,10 +401,7 @@ Item {
               knobSize: Style.space(11)
               trackHeight: Style.space(4)
               onReleased: function(v) {
-                if (drawer.activePlayer && tab.canSeekTrack) {
-                  drawer.activePlayer.position = v
-                  tab.trackPosition = v
-                }
+                tab.seekTo(v)
               }
             }
 
@@ -553,10 +556,90 @@ Item {
     // =========================================================================
     // RIGHT COLUMN: Complete Audio Controls (Output + Input Device Pickers)
     // =========================================================================
-    Column {
-      id: audioCol
+    Item {
       width: mediaSplit.rightW
       height: parent.height
+
+      Rectangle {
+        id: sideSwitch
+        width: parent.width
+        height: Style.space(34)
+        radius: height / 2
+        color: drawer.cardSurface
+        border.width: 1
+        border.color: drawer.outlineSubtle
+
+        Rectangle {
+          x: Style.space(3) + (drawer.prefs.lyrics ? 0 : width)
+          y: Style.space(3)
+          width: (parent.width - Style.space(6)) / 2
+          height: parent.height - Style.space(6)
+          radius: height / 2
+          color: drawer.accentSoftHover
+          Behavior on x { NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
+        }
+
+        Row {
+          anchors.fill: parent
+          Repeater {
+            model: [{ on: true, icon: "󰎈", label: "media.lyrics" }, { on: false, icon: "󰕾", label: "media.sound" }]
+            Item {
+              id: side
+              required property var modelData
+              readonly property bool chosen: drawer.prefs.lyrics === modelData.on
+              width: sideSwitch.width / 2
+              height: sideSwitch.height
+
+              Row {
+                anchors.centerIn: parent
+                spacing: Style.space(6)
+                PlainText {
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: side.modelData.icon
+                  color: side.chosen ? drawer.accent : drawer.fgMuted
+                  font.pixelSize: Style.font.body
+                }
+                PlainText {
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: drawer.strings.t(side.modelData.label)
+                  color: side.chosen ? drawer.fgPrimary : drawer.fgMuted
+                  font.pixelSize: Style.font.caption
+                  font.bold: true
+                }
+              }
+              MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: drawer.setPref("lyrics", side.modelData.on)
+              }
+            }
+          }
+        }
+      }
+
+      LyricsView {
+        id: lyrics
+        anchors.top: sideSwitch.bottom
+        anchors.topMargin: Style.space(10)
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        drawer: tab.drawer
+        visible: drawer.prefs.lyrics
+        active: tab.active && visible
+        position: tab.trackPosition
+        length: tab.trackLength
+        canSeek: tab.canSeekTrack
+        onSeek: function(seconds) { tab.seekTo(seconds) }
+      }
+
+    Column {
+      id: audioCol
+      visible: !drawer.prefs.lyrics
+      width: parent.width
+      anchors.top: sideSwitch.bottom
+      anchors.topMargin: Style.space(10)
+      anchors.bottom: parent.bottom
       spacing: Style.space(10)
 
       readonly property int halfHeight: Math.round((height - spacing) / 2)
@@ -879,6 +962,7 @@ Item {
           }
         }
       }
+    }
     }
   }
 }
